@@ -16,6 +16,7 @@ cp .env.example .env   # 値を入れる。コミットしない
 bin/mobro build
 bin/mobro run etoki 123 --dry-run   # パッチの検査まで。push も PR 作成もしない
 bin/mobro run etoki 123             # PR まで作る
+bin/mobro continue <実行ID> 'ここを直して'   # 前の会話と変更を引き継いで直す
 bin/mobro publish <実行ID>          # 検査を通った実行を PR にする。Claude は動かさない
 ```
 
@@ -43,7 +44,10 @@ VM の大きさは `MOBRO_VM_CPUS`（既定 4）と `MOBRO_VM_MEMORY`（既定 8
 `preflight` は、Claude の鍵が使えるかと、push と PR 作成の権限があるかを先に
 確かめる。`--dry-run` は push と PR 作成の権限を見ず、`verify` で止まる。`publish` だけが失敗したときと、
 `--dry-run` の結果を PR にするときは、`mobro publish` で続きから行える。
-issue が閉じていれば PR は作らない。工程ごとの権限は
+issue が閉じていれば PR は作らない。
+
+`mobro continue` は、前の実行のパッチを当てたところから、Claude の会話の続きとして
+直す。前の実行は変えず、新しい実行として残す。もう PR にした実行は続けられない。工程ごとの権限は
 [ADR 0002](docs/adr/0002-separate-privileges-by-stage.md) にある。
 
 対象リポジトリには `make setup` と `make test lint` があるものとする
@@ -62,7 +66,8 @@ issue が閉じていれば PR は作らない。工程ごとの権限は
 | `logs/<工程>.log`    | 工程の出力                             |
 | `timings.tsv`        | 工程、終了コード、秒数                 |
 | `patch/change.patch` | 元のコミットとの差                     |
-| `claude/`            | Claude の全イベントと最後のまとめ      |
+| `claude/`            | Claude の全イベント、会話、最後のまとめ |
+| `parent`、`request/` | 続きの実行だけ。前の実行ID と依頼      |
 | `input/`             | 元の clone と issue                    |
 | `tree/`、`check/`    | 実装した作業ツリー、検査した作業ツリー |
 

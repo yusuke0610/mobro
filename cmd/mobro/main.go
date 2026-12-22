@@ -18,6 +18,8 @@ const usage = `使い方:
       --dry-run  パッチの検査まで行い、push も PR 作成もしない
       --verbose  工程のログを省かずに画面にも出す
   bin/mobro issues [<owner>/]<repo> [<issue番号>]    open な issue の一覧か、1 件の本文を出す
+  bin/mobro continue <実行ID> '<直してほしいこと>' [--verbose]
+      前の実行の会話と変更を引き継いで直す。push も PR 作成もしない
   bin/mobro publish <実行ID> [--verbose]
       検査を通った実行のパッチから、push と PR 作成だけを行う
 `
@@ -96,6 +98,8 @@ func dispatch(args []string) error {
 		return a.build()
 	case "run":
 		return a.run(rest)
+	case "continue":
+		return a.continueRun(rest)
 	case "publish":
 		return a.publish(rest)
 	case "issues":

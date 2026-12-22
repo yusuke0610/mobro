@@ -137,6 +137,37 @@ if mobro publish "$id" >/dev/null 2>&1; then fail "検査を通っていない�
 if mobro publish ../x >/dev/null 2>&1; then fail "実行ID でないものを受け取った"; fi
 echo "ok: 権限の確認と publish のやり直し"
 
+sleep 1
+ISSUE_JSON='{"number":12,"repository_url":"https://api.github.com/repos/someone/thing"}'
+mobro run thing 12 --dry-run >/dev/null
+parent=$(basename "$(find "$T/app/runs" -mindepth 1 -maxdepth 1 | sort | tail -n 1)")
+echo "$ISSUE_JSON" >"$T/app/runs/$parent/input/issue.json"
+if mobro continue "$parent" 直して >/dev/null 2>&1; then fail "会話の無い実行を続けた"; fi
+sid=0123abcd-0000-4000-8000-0123456789ab
+echo '{"type":"result","session_id":"'$sid'"}' >>"$T/app/runs/$parent/claude/events.jsonl"
+echo '{}' >"$T/app/runs/$parent/claude/session.jsonl"
+if mobro continue "$parent" ' ' >/dev/null 2>&1; then fail "空の依頼で続けた"; fi
+sleep 1
+# shellcheck disable=SC2016
+request='ここを $(id) 直して' # 展開されずに届くことを見る
+out=$(mobro continue "$parent" "$request")
+child=$(sed -n 's|^ログ: .*/runs/\(.*\)/logs$|\1|p' <<<"$out")
+[ -n "$child" ] && [ "$child" != "$parent" ] || fail "続きが新しい実行にならない"
+[ "$(cat "$T/app/runs/$child/request/request.md")" = "$request" ] || fail "依頼がそのまま残らない"
+[ "$(cat "$T/app/runs/$child/parent")" = "$parent" ] || fail "前の実行が分からない"
+[ "$(cat "$T/app/runs/$child/input/issue.json")" = "$ISSUE_JSON" ] || fail "issue が引き継がれない"
+P=$(cd "$T/app" && pwd -P)/runs/$parent
+has setup "$P/patch:/parent/patch:ro"
+has implement "$P/claude:/parent/claude:ro"
+has implement "RESUME_ID=$sid"
+secret implement ANTHROPIC_API_KEY=SECRET-claude
+secret setup ''
+secret check-issue GH_TOKEN=SECRET-read
+[ ! -e "$CALLS/fetch.args" ] && [ ! -e "$CALLS/publish.args" ] && [ ! -e "$CALLS/preflight-write.args" ] || fail "続きが fetch か書き込みをした"
+mobro publish "$child" >/dev/null
+if mobro continue "$child" 直して >/dev/null 2>&1; then fail "PR にした実行を続けた"; fi
+echo "ok: 続きから直す"
+
 echo 'MOBRO_OWNER=github_pat_SECRET' >>"$T/app/.env"
 if out=$(mobro run thing 12 2>&1); then fail "MOBRO_OWNER の誤りを見逃した"; fi
 ! grep -q SECRET <<<"$out" || fail "MOBRO_OWNER の値が画面に出た"
