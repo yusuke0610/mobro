@@ -10,3 +10,22 @@ warn_expiry() {
   left=$((($(date -d "$expires" +%s) - $(date +%s)) / 86400))
   [ "$left" -ge 7 ] || echo "警告: $name の期限まであと $left 日です（${expires}）"
 }
+
+# issue を書き出す。読めないとき、PR のとき、open でないときは失敗する。
+get_open_issue() {
+  local out=$1 error
+  error=$(gh api "repos/$REPO/issues/$ISSUE" 2>&1 >"$out") || {
+    echo "$error"
+    case $error in
+      *'HTTP 404'* | *'HTTP 410'*) echo "$REPO に issue #$ISSUE が見つかりません。番号を確かめてください。" ;;
+      *'HTTP 401'* | *'HTTP 403'*)
+        echo "MOBRO_GITHUB_READ_TOKEN で issue を読めません。"
+        echo "トークンの期限と、Issues が Read-only かを確かめてください。" ;;
+    esac
+    return 1
+  } >&2
+  jq -e 'has("pull_request") | not' "$out" >/dev/null \
+    || { echo "#$ISSUE は issue ではなく PR です" >&2; return 1; }
+  jq -e '.state == "open"' "$out" >/dev/null \
+    || { echo "#$ISSUE は open ではありません" >&2; return 1; }
+}

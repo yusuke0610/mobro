@@ -9,15 +9,15 @@ issue の本文と対象リポジトリのコードは、外から来た入力�
 
 ## 決定
 
-| 工程      | 渡す秘密                                                | 対象のコードの実行 | ネットワーク |
-| --------- | ------------------------------------------------------- | ------------------ | ------------ |
-| preflight | Claude の鍵、`MOBRO_GITHUB_WRITE_TOKEN`（コンテナは別） | しない             | あり         |
-| fetch     | `MOBRO_GITHUB_READ_TOKEN`                               | しない             | あり         |
-| setup     | なし                                                    | する               | あり         |
-| implement | Claude の鍵                                             | する               | あり         |
-| patch     | なし                                                    | しない             | なし         |
-| verify    | なし                                                    | する               | あり         |
-| publish   | `MOBRO_GITHUB_WRITE_TOKEN`                              | しない             | あり         |
+| 工程      | 渡す秘密                                                                                    | 対象のコードの実行 | ネットワーク |
+| --------- | ------------------------------------------------------------------------------------------- | ------------------ | ------------ |
+| preflight | Claude の鍵、`MOBRO_GITHUB_WRITE_TOKEN`（コンテナは別）                                     | しない             | あり         |
+| fetch     | `MOBRO_GITHUB_READ_TOKEN`                                                                   | しない             | あり         |
+| setup     | なし                                                                                        | する               | あり         |
+| implement | Claude の鍵                                                                                 | する               | あり         |
+| patch     | なし                                                                                        | しない             | なし         |
+| verify    | なし                                                                                        | する               | あり         |
+| publish   | `MOBRO_GITHUB_WRITE_TOKEN`、直前の issue の確認に `MOBRO_GITHUB_READ_TOKEN`（コンテナは別） | しない             | あり         |
 
 - GitHub のトークンを持つ工程では、対象のコードを実行しない。
 - 全工程に `--cap-drop ALL` と `no-new-privileges` を付け、root 以外で動かす。

@@ -36,7 +36,8 @@ VM の大きさは `MOBRO_VM_CPUS`（既定 4）と `MOBRO_VM_MEMORY`（既定 8
 
 `preflight` は、Claude の鍵が使えるかと、push と PR 作成の権限があるかを先に
 確かめる。`--dry-run` は push と PR 作成の権限を見ず、`verify` で止まる。`publish` だけが失敗したときと、
-`--dry-run` の結果を PR にするときは、`mobro publish` で続きから行える。工程ごとの権限は
+`--dry-run` の結果を PR にするときは、`mobro publish` で続きから行える。
+issue が閉じていれば PR は作らない。工程ごとの権限は
 [ADR 0002](docs/adr/0002-separate-privileges-by-stage.md) にある。
 
 対象リポジトリには `make setup` と `make test lint` があるものとする
