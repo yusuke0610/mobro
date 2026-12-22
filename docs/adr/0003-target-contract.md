@@ -10,7 +10,9 @@
 
 - 既定で `make setup` と `make test lint` を呼ぶ。違う対象では `.env` の
   `MOBRO_SETUP_CMD` と `MOBRO_VERIFY_CMD` で変える。
-- イメージには make と Nix を入れ、言語ごとの道具は入れない。版は対象の flake が決める。
+- イメージには make と Nix を入れる。言語ごとの道具の版は対象の flake が決める。
+- 例外として node を入れる。開発機や CI にあることを暗黙に前提とする道具が多く、
+  flake に無いことに対象が気づきにくいため。flake に node があれば、そちらが先に使われる。
 - 規約は対象の CLAUDE.md などを Claude に読ませる。mobro には写さない。
 
 ## 結果

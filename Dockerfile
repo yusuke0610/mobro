@@ -1,7 +1,6 @@
-# 全工程で使う 1 つのイメージ。対象リポジトリ固有の道具は入れない（ADR 0003）。
+# 全工程で使う 1 つのイメージ。対象が決める道具は入れない（ADR 0003）。
 
 # Claude Code は npm の配布物に入っているネイティブバイナリだけを使う。
-# 実行側に Node を持ち込まないため、取り出す段を分ける。
 FROM node:22-slim AS claude
 ARG CLAUDE_CODE_VERSION=2.1.354
 RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
@@ -28,6 +27,9 @@ RUN mkdir -p /etc/nix \
     && git config --system --add safe.directory '*'
 
 COPY --from=claude /claude /usr/local/bin/claude
+# 開発機や CI には node があるので、`#!/usr/bin/env node` の道具はそれを前提にする。
+# 無いと bun が node の代わりに動き、対象の画面のテストが落ちた。
+COPY --from=claude /usr/local/bin/node /usr/local/bin/node
 
 # Linux の bind mount はホストの uid がそのまま見えるので、ビルドした人に合わせる。
 ARG MOBRO_UID=1000
