@@ -15,10 +15,12 @@ die() { echo "mobro: $*" >&2; exit 1; }
 usage() {
   cat <<'USAGE'
 使い方:
+  bin/mobro                                          チャットで操作する（Claude Code が要る）
   bin/mobro build                                    イメージを作る
   bin/mobro run [<owner>/]<repo> <issue番号> [--dry-run] [--verbose]
       --dry-run  パッチの検査まで行い、push も PR 作成もしない
       --verbose  工程のログを省かずに画面にも出す
+  bin/mobro issues [<owner>/]<repo> [<issue番号>]    open な issue の一覧か、1 件の本文を出す
   bin/mobro publish <実行ID> [--verbose]
       検査を通った実行のパッチから、push と PR 作成だけを行う
 USAGE
@@ -60,6 +62,25 @@ load_env() {
   [ -f "$ROOT/.env" ] || die ".env がありません。.env.example を写して値を入れてください"
   # shellcheck source=/dev/null
   . "$ROOT/.env"
+}
+
+check_owner() {
+  # 鍵を入れ間違えていても画面に出ないよう、値は表示しない。
+  [[ $MOBRO_OWNER =~ ^[A-Za-z0-9-]*$ ]] \
+    || die ".env の MOBRO_OWNER が GitHub のユーザー名か組織名の形ではありません"
+}
+
+# 名前だけなら MOBRO_OWNER を補って REPO に入れる。
+set_repo() {
+  local target=$1
+  check_owner
+  case $target in
+    */*) REPO=$target ;;
+    *)
+      [ -n "$MOBRO_OWNER" ] || die "所有者がありません。<owner>/<repo> で渡すか .env の MOBRO_OWNER を設定してください"
+      REPO=$MOBRO_OWNER/$target ;;
+  esac
+  [[ $REPO =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || die "リポジトリ名が正しくありません: $REPO"
 }
 
 # どの工程にも同じ制限を掛ける。追加の引数はマウントと環境変数だけにする（ADR 0002）。
@@ -259,16 +280,7 @@ cmd_run() {
   need jq
   load_env
 
-  # 鍵を入れ間違えていても画面に出ないよう、値は表示しない。
-  [[ $MOBRO_OWNER =~ ^[A-Za-z0-9-]*$ ]] \
-    || die ".env の MOBRO_OWNER が GitHub のユーザー名か組織名の形ではありません"
-  case $target in
-    */*) REPO=$target ;;
-    *)
-      [ -n "$MOBRO_OWNER" ] || die "所有者がありません。<owner>/<repo> で渡すか .env の MOBRO_OWNER を設定してください"
-      REPO=$MOBRO_OWNER/$target ;;
-  esac
-  [[ $REPO =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || die "リポジトリ名が正しくありません: $REPO"
+  set_repo "$target"
 
   if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] && [ -n "$ANTHROPIC_API_KEY" ]; then
     die "CLAUDE_CODE_OAUTH_TOKEN と ANTHROPIC_API_KEY は片方だけにしてください"
@@ -345,10 +357,45 @@ cmd_publish() {
   report
 }
 
+cmd_issues() {
+  [ $# -eq 1 ] || [ $# -eq 2 ] || { usage >&2; exit 2; }
+  ISSUE=${2:-}
+  [[ $ISSUE =~ ^([1-9][0-9]*)?$ ]] || die "issue 番号が数字ではありません: $ISSUE"
+  need docker
+  load_env
+  set_repo "$1"
+  [ -n "$MOBRO_GITHUB_READ_TOKEN" ] || die ".env に MOBRO_GITHUB_READ_TOKEN が必要です"
+  require_image >&2
+  RUN_ID=issues-$$
+  GH_TOKEN=$MOBRO_GITHUB_READ_TOKEN container issues -e GH_TOKEN | plain
+}
+
+# ホストの Claude Code を mobro の案内役として開く。.env の鍵は渡さない。PR を作る
+# publish は必ず確認を求める。issue の文に誘導されても届かないよう、道具と MCP を絞る。
+cmd_chat() {
+  local prompt
+  command -v claude >/dev/null 2>&1 \
+    || die "チャットには Claude Code が要ります。https://claude.com/claude-code から入れてください"
+  load_env
+  check_owner
+  prompt=$(cat "$ROOT/prompts/chat.md")
+  prompt=${prompt//'{{OWNER}}'/${MOBRO_OWNER:-未設定}}
+  echo "mobro のチャットを開きます。例: 「etoki の issue を見せて」「605 をやって」。終わるときは /exit"
+  cd "$ROOT"
+  exec claude \
+    --tools Bash,Read,Glob,Grep \
+    --permission-mode manual \
+    --strict-mcp-config \
+    --settings "$ROOT/prompts/chat-settings.json" \
+    --append-system-prompt "$prompt"
+}
+
 case ${1:-} in
+  '') [ -t 0 ] && [ -t 1 ] || { usage >&2; exit 2; }; cmd_chat ;;
   build) shift; [ $# -eq 0 ] || { usage >&2; exit 2; }; cmd_build ;;
   run) shift; cmd_run "$@" ;;
   publish) shift; cmd_publish "$@" ;;
+  issues) shift; cmd_issues "$@" ;;
   -h | --help | help) usage ;;
   *) usage >&2; exit 2 ;;
 esac

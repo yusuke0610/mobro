@@ -29,6 +29,8 @@
           ];
 
           shellHook = ''
+            # mobro とだけ打てるようにする。
+            export PATH="$(git rev-parse --show-toplevel 2>/dev/null || pwd)/bin:$PATH"
             # 専用の VM に向ける。ほかのプロジェクトの docker の向き先は変えない。
             export MOBRO_COLIMA_PROFILE=mobro
             export COLIMA_HOME="$HOME/.colima"
