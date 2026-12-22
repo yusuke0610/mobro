@@ -16,15 +16,35 @@ usage() {
   cat <<'USAGE'
 使い方:
   mobro build                                    イメージを作る
-  mobro run [<owner>/]<repo> <issue番号> [--dry-run]
+  mobro run [<owner>/]<repo> <issue番号> [--dry-run] [--verbose]
       --dry-run  パッチの検査まで行い、push も PR 作成もしない
+      --verbose  工程のログを省かずに画面にも出す
 USAGE
 }
 
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 が見つかりません"; }
 
-cmd_build() {
+# flake の環境では、専用の VM が止まっていれば起動する（ADR 0004）。
+# それ以外では、使う人が用意した docker をそのまま使う。
+ensure_docker() {
   need docker
+  ! docker info >/dev/null 2>&1 || return 0
+  [ -n "${MOBRO_COLIMA_PROFILE:-}" ] \
+    || die "docker に繋がりません。direnv allow か nix develop で環境に入るか、docker を起動してください"
+  need colima
+  # VM に見えるのはホームの下だけ。外にあると、マウントが黙って空になる。
+  case $ROOT in
+    "$HOME"/*) ;;
+    *) die "mobro はホームディレクトリの下に置いてください: $ROOT" ;;
+  esac
+  echo "docker の VM を起動します（初回は数分かかります）"
+  colima start --profile "$MOBRO_COLIMA_PROFILE" --activate=false \
+    --cpus "${MOBRO_VM_CPUS:-4}" --memory "${MOBRO_VM_MEMORY:-8}" \
+    || die "docker の VM を起動できませんでした"
+}
+
+cmd_build() {
+  ensure_docker
   docker build --build-arg "MOBRO_UID=$RUN_UID" -t "$IMAGE" "$ROOT"
 }
 
@@ -96,21 +116,78 @@ stage_publish() {
     -v "$RUN_DIR/input:/input:ro" -v "$RUN_DIR/patch:/patch:ro" -v "$RUN_DIR/claude:/claude:ro"
 }
 
-run_stage() {
-  local stage=$1 log="$RUN_DIR/logs/$1.log" start=$SECONDS rc=0
-  echo "==> $stage"
-  "stage_$stage" 2>&1 | tee "$log" || rc=$?
-  printf '%s\t%s\t%s\n' "$stage" "$rc" "$((SECONDS - start))" >>"$RUN_DIR/timings.tsv"
-  [ "$rc" -eq 0 ] || die "$stage が失敗しました（終了コード $rc、$((SECONDS - start)) 秒）。ログ: $log"
-  echo "<== $stage（$((SECONDS - start)) 秒）"
+describe() {
+  case $1 in
+    fetch) echo "コードと issue を取得する" ;;
+    setup) echo "道具と依存を準備する（${SETUP_CMD}）" ;;
+    implement) echo "Claude が実装する" ;;
+    patch) echo "変更をパッチにする" ;;
+    verify) echo "パッチだけを当てて検査する（${VERIFY_CMD}）" ;;
+    publish) echo "push して PR を作る" ;;
+  esac
 }
+
+# 端末でだけ経過秒を出す。中断されて親が消えたら自分で終わる。
+ticker() {
+  local start=$SECONDS
+  while kill -0 $$ 2>/dev/null; do
+    printf '\r    %s 秒経過' "$((SECONDS - start))"
+    sleep 1
+  done
+}
+
+# Claude の JSON のイベントから、発言と使った道具だけを 1 行ずつ出す。
+# 中身は信用できないので、端末を操作する制御文字は落とす。
+claude_progress() {
+  jq --unbuffered -Rr '
+    def line: gsub("[[:cntrl:]]+"; " ") | if length > 100 then .[0:100] + "…" else . end;
+    fromjson? | select(.type? == "assistant") | .message.content[]?
+    | if .type == "text" then "    Claude: " + (.text | line)
+      elif .type == "tool_use" then
+        "    - " + (.name + " " + ((.input.command // .input.file_path // .input.pattern // "")
+          | tostring | gsub("/tree/"; "")) | line)
+      else empty end' || cat >/dev/null
+}
+
+run_stage() {
+  local stage=$1 log="$RUN_DIR/logs/$1.log" start=$SECONDS rc=0 ticker_pid=''
+  STAGE_NO=$((STAGE_NO + 1))
+  echo "[$STAGE_NO/$STAGE_COUNT] $stage: $(describe "$stage")"
+  if [ "$VERBOSE" -eq 1 ]; then
+    "stage_$stage" 2>&1 | tee "$log" || rc=$?
+  elif [ "$stage" = implement ]; then
+    "stage_$stage" 2>&1 | tee "$log" | claude_progress || rc=$?
+  else
+    if [ -t 1 ]; then ticker & ticker_pid=$!; fi
+    "stage_$stage" >"$log" 2>&1 || rc=$?
+    if [ -n "$ticker_pid" ]; then
+      kill "$ticker_pid" 2>/dev/null || true
+      wait "$ticker_pid" 2>/dev/null || true
+      printf '\r\033[K'
+    fi
+  fi
+  printf '%s\t%s\t%s\n' "$stage" "$rc" "$((SECONDS - start))" >>"$RUN_DIR/timings.tsv"
+  if [ "$rc" -ne 0 ]; then
+    if [ "$VERBOSE" -eq 0 ]; then
+      echo "--- ログの最後"
+      tail -n 20 "$log" | cut -c1-300 | plain
+      echo "---"
+    fi >&2
+    die "$stage が失敗しました（終了コード ${rc}、$((SECONDS - start)) 秒）。ログ: $log"
+  fi
+  echo "    完了（$((SECONDS - start)) 秒）"
+}
+
+# 改行とタブのほかの制御文字を落とす。
+plain() { LC_ALL=C tr -d '\000-\010\013-\037\177'; }
 
 cmd_run() {
   local dry_run=0 target='' arg
-  ISSUE=''
+  ISSUE='' VERBOSE=0
   for arg in "$@"; do
     case $arg in
       --dry-run) dry_run=1 ;;
+      --verbose) VERBOSE=1 ;;
       -*) die "知らない引数です: $arg" ;;
       *)
         if [ -z "$target" ]; then target=$arg
@@ -147,8 +224,9 @@ cmd_run() {
 
   SETUP_CMD=${MOBRO_SETUP_CMD:-make setup}
   VERIFY_CMD=${MOBRO_VERIFY_CMD:-make test lint}
+  ensure_docker
   docker image inspect "$IMAGE" >/dev/null 2>&1 \
-    || die "イメージ $IMAGE がないか、docker に繋がりません。docker の起動を確かめ、mobro build を実行してください"
+    || die "イメージ $IMAGE がありません。mobro build を実行してください"
 
   RUN_ID=$(date +%Y%m%d-%H%M%S)-$(printf '%s' "${REPO##*/}" | tr -c 'A-Za-z0-9_.-' '-')-$ISSUE
   RUN_DIR=$ROOT/runs/$RUN_ID
@@ -163,16 +241,27 @@ cmd_run() {
   if [ "$(id -u)" -eq 0 ]; then
     chown "$RUN_UID" "$RUN_DIR"/{input,tree,claude,patch,check}
   fi
-  echo "実行ID: $RUN_ID"
+  echo "$REPO の issue #$ISSUE を実装します"
+  echo "ログ: $RUN_DIR/logs"
+  echo
 
   local stage
+  STAGE_NO=0 STAGE_COUNT=$((6 - dry_run))
   for stage in fetch setup implement patch verify; do run_stage "$stage"; done
-  if [ "$dry_run" -eq 1 ]; then
-    echo "dry-run なので push と PR 作成はしていません"
-  else
-    run_stage publish
+  [ "$dry_run" -eq 1 ] || run_stage publish
+
+  echo
+  echo "成功しました"
+  if [ -s "$RUN_DIR/claude/summary.md" ]; then
+    printf '\n--- Claude のまとめ\n'
+    plain <"$RUN_DIR/claude/summary.md"
   fi
-  echo "成功しました。パッチ: $RUN_DIR/patch/change.patch"
+  if [ -s "$RUN_DIR/patch/change.stat" ]; then
+    printf '\n--- 変わったファイル\n'
+    plain <"$RUN_DIR/patch/change.stat"
+  fi
+  printf '\nパッチ: %s\n' "$RUN_DIR/patch/change.patch"
+  if [ "$dry_run" -eq 1 ]; then echo "dry-run なので push と PR 作成はしていません"; fi
 }
 
 case ${1:-} in
