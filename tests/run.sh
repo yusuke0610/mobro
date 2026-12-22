@@ -12,13 +12,18 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # 代役: 引数と、-e で名指しされた環境変数だけを、工程ごとに控える。
 cat >"$T/bin/docker" <<'D'
 #!/usr/bin/env bash
+if [ "$1" = info ] && [ -n "${DOCKER_DOWN:-}" ]; then exit 1; fi
 [ "$1" = run ] || exit 0
 stage=$(basename "${!#}" .sh)
 printf '%s\n' "$@" >"$CALLS/$stage.args"
 env | grep -o '^[A-Z_]*=.*SECRET.*' >"$CALLS/$stage.env" || true
 [ "${FAIL_STAGE:-}" != "$stage" ] || exit 7
 D
-chmod +x "$T/bin/docker"
+cat >"$T/bin/colima" <<'D'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >"$CALLS/colima.args"
+D
+chmod +x "$T/bin/docker" "$T/bin/colima"
 
 cat >"$T/app/.env" <<'D'
 ANTHROPIC_API_KEY=SECRET-claude
@@ -59,3 +64,12 @@ sleep 1
 if FAIL_STAGE=setup mobro run thing 12 --dry-run >/dev/null 2>&1; then fail "失敗した工程を見逃した"; fi
 [ ! -e "$CALLS/implement.args" ] || fail "失敗のあとに進んだ"
 echo "ok: 失敗で止まる"
+
+MOBRO_COLIMA_PROFILE=x HOME=$(cd "$T" && pwd -P) mobro build >/dev/null
+[ ! -e "$CALLS/colima.args" ] || fail "docker に繋がるのに VM を起動した"
+DOCKER_DOWN=1 MOBRO_COLIMA_PROFILE=x HOME=$(cd "$T" && pwd -P) mobro build >/dev/null
+has colima x
+has colima --activate=false
+if DOCKER_DOWN=1 MOBRO_COLIMA_PROFILE='' mobro build >/dev/null 2>&1; then fail "docker に繋がらないのに進んだ"; fi
+[ ! -e "$CALLS/colima.args" ] || fail "flake の環境の外で VM を起動した"
+echo "ok: VM の起動"

@@ -5,14 +5,29 @@ GitHub の issue 1 件を Claude Code に実装させ、検査を通ったパッ
 
 ## 使い方
 
-ホストに要るのは bash、docker、jq。
+ホストに要るのは [Nix](https://nixos.org/download/)（flakes を有効にする）と
+[direnv](https://direnv.net/)。Docker は入れなくてよい。docker と colima と jq は
+`flake.nix` が揃え、版は `flake.lock` で固定する
+（[ADR 0004](docs/adr/0004-docker-from-flake.md)）。
 
 ```sh
+direnv allow           # 最初の 1 回だけ。direnv を使わないなら nix develop
 cp .env.example .env   # 値を入れる。コミットしない
 bin/mobro build
 bin/mobro run etoki 123 --dry-run   # パッチの検査まで。push も PR 作成もしない
 bin/mobro run etoki 123             # PR まで作る
 ```
+
+docker の VM は、止まっていれば `bin/mobro` が起動する。mobro 専用なので、
+ほかのプロジェクトの docker には影響しない。
+
+```sh
+colima stop -p mobro     # 止める。イメージとボリュームは残る
+colima delete -p mobro   # VM を消す
+```
+
+VM の大きさは `MOBRO_VM_CPUS`（既定 4）と `MOBRO_VM_MEMORY`（既定 8、GiB）で変えられる。
+シェルの環境変数として渡し、`.env` には書かない。
 
 ## 工程
 

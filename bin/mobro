@@ -23,8 +23,27 @@ USAGE
 
 need() { command -v "$1" >/dev/null 2>&1 || die "$1 が見つかりません"; }
 
-cmd_build() {
+# flake の環境では、専用の VM が止まっていれば起動する（ADR 0004）。
+# それ以外では、使う人が用意した docker をそのまま使う。
+ensure_docker() {
   need docker
+  ! docker info >/dev/null 2>&1 || return 0
+  [ -n "${MOBRO_COLIMA_PROFILE:-}" ] \
+    || die "docker に繋がりません。direnv allow か nix develop で環境に入るか、docker を起動してください"
+  need colima
+  # VM に見えるのはホームの下だけ。外にあると、マウントが黙って空になる。
+  case $ROOT in
+    "$HOME"/*) ;;
+    *) die "mobro はホームディレクトリの下に置いてください: $ROOT" ;;
+  esac
+  echo "docker の VM を起動します（初回は数分かかります）"
+  colima start --profile "$MOBRO_COLIMA_PROFILE" --activate=false \
+    --cpus "${MOBRO_VM_CPUS:-4}" --memory "${MOBRO_VM_MEMORY:-8}" \
+    || die "docker の VM を起動できませんでした"
+}
+
+cmd_build() {
+  ensure_docker
   docker build --build-arg "MOBRO_UID=$RUN_UID" -t "$IMAGE" "$ROOT"
 }
 
@@ -147,8 +166,9 @@ cmd_run() {
 
   SETUP_CMD=${MOBRO_SETUP_CMD:-make setup}
   VERIFY_CMD=${MOBRO_VERIFY_CMD:-make test lint}
+  ensure_docker
   docker image inspect "$IMAGE" >/dev/null 2>&1 \
-    || die "イメージ $IMAGE がないか、docker に繋がりません。docker の起動を確かめ、mobro build を実行してください"
+    || die "イメージ $IMAGE がありません。mobro build を実行してください"
 
   RUN_ID=$(date +%Y%m%d-%H%M%S)-$(printf '%s' "${REPO##*/}" | tr -c 'A-Za-z0-9_.-' '-')-$ISSUE
   RUN_DIR=$ROOT/runs/$RUN_ID
