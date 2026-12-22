@@ -101,8 +101,8 @@ run_stage() {
   echo "==> $stage"
   "stage_$stage" 2>&1 | tee "$log" || rc=$?
   printf '%s\t%s\t%s\n' "$stage" "$rc" "$((SECONDS - start))" >>"$RUN_DIR/timings.tsv"
-  [ "$rc" -eq 0 ] || die "$stage が失敗しました（終了コード $rc、$((SECONDS - start)) 秒）。ログ: $log"
-  echo "<== $stage（$((SECONDS - start)) 秒）"
+  [ "$rc" -eq 0 ] || die "$stage が失敗しました（終了コード ${rc}、$((SECONDS - start)) 秒）。ログ: $log"
+  echo "<== ${stage}（$((SECONDS - start)) 秒）"
 }
 
 cmd_run() {
