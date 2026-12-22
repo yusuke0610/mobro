@@ -2,6 +2,8 @@
 # 書き込みトークンで push と PR 作成ができるかを、何も変えずに確かめる。
 # 実装と検査を済ませてから権限の不足で落ちるのを防ぐ。対象のコードは取得も実行もしない。
 set -euo pipefail
+# shellcheck source=stages/lib.sh
+. /mobro/stages/lib.sh
 
 probe=mobro/permission-check
 git init --quiet /tmp/probe
@@ -27,3 +29,4 @@ case $status in
     exit 1 ;;
   *) echo "PR 作成の権限を確かめられませんでした（HTTP ${status:-応答なし}）" >&2; exit 1 ;;
 esac
+warn_expiry MOBRO_GITHUB_WRITE_TOKEN

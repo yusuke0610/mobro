@@ -34,8 +34,8 @@ VM の大きさは `MOBRO_VM_CPUS`（既定 4）と `MOBRO_VM_MEMORY`（既定 8
 
 `preflight` → `fetch` → `setup` → `implement` → `patch` → `verify` → `publish`
 
-`preflight` は、push と PR 作成の権限があるかを先に確かめる。`--dry-run` は
-`preflight` を飛ばし、`verify` で止まる。`publish` だけが失敗したときと、
+`preflight` は、Claude の鍵が使えるかと、push と PR 作成の権限があるかを先に
+確かめる。`--dry-run` は push と PR 作成の権限を見ず、`verify` で止まる。`publish` だけが失敗したときと、
 `--dry-run` の結果を PR にするときは、`mobro publish` で続きから行える。工程ごとの権限は
 [ADR 0002](docs/adr/0002-separate-privileges-by-stage.md) にある。
 
@@ -45,7 +45,8 @@ VM の大きさは `MOBRO_VM_CPUS`（既定 4）と `MOBRO_VM_MEMORY`（既定 8
 ## 実行の記録
 
 画面には工程の進み具合と、Claude の発言と使った道具だけを出す。失敗した工程は
-ログの最後も出す。全部を画面で見るには `--verbose` を付ける。
+ログの最後も出す。トークンの期限が 7 日を切ったときと、パッチが CI の定義を
+変えたときは警告する。最後に、Claude が許可されず断られた操作を並べる。全部を画面で見るには `--verbose` を付ける。
 
 `runs/<実行ID>/` に残る。
 
