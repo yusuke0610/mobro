@@ -124,6 +124,7 @@ stage_verify() {
 }
 
 stage_publish() {
+  GH_TOKEN=$MOBRO_GITHUB_READ_TOKEN container check-issue -e GH_TOKEN || return
   GH_TOKEN=$MOBRO_GITHUB_WRITE_TOKEN container publish \
     -e GH_TOKEN \
     -v "$RUN_DIR/input:/input:ro" -v "$RUN_DIR/patch:/patch:ro" -v "$RUN_DIR/claude:/claude:ro"
@@ -330,6 +331,7 @@ cmd_publish() {
   need docker
   need jq
   load_env
+  [ -n "$MOBRO_GITHUB_READ_TOKEN" ] || die ".env に MOBRO_GITHUB_READ_TOKEN が必要です"
   [ -n "$MOBRO_GITHUB_WRITE_TOKEN" ] || die ".env に MOBRO_GITHUB_WRITE_TOKEN が必要です"
   REPO=$(jq -r '.repository_url | ltrimstr("https://api.github.com/repos/")' "$RUN_DIR/input/issue.json")
   ISSUE=$(jq -r .number "$RUN_DIR/input/issue.json")

@@ -49,7 +49,7 @@ has() { grep -qxF -- "$2" "$CALLS/$1.args" || fail "$1 に $2 がない"; }
 secret() { [ "$(cat "$CALLS/$1.env")" = "$2" ] || fail "$1 に渡った秘密が違う: $(cat "$CALLS/$1.env")"; }
 
 mobro run thing 12 >/dev/null
-for s in preflight-claude preflight-write fetch setup implement patch verify publish; do
+for s in preflight-claude preflight-write fetch setup implement patch verify check-issue publish; do
   has "$s" --cap-drop
   has "$s" ALL
   has "$s" no-new-privileges
@@ -63,6 +63,7 @@ secret setup ''
 secret implement ANTHROPIC_API_KEY=SECRET-claude
 secret patch ''
 secret verify ''
+secret check-issue GH_TOKEN=SECRET-read
 secret publish GH_TOKEN=SECRET-write
 has patch none
 ! grep -rqE 'dangerously|bypassPermissions' "$ROOT/bin" "$ROOT/stages" || fail "権限確認を飛ばしている"
@@ -120,8 +121,10 @@ if out=$(FAIL_STAGE=publish mobro run thing 12 2>&1); then fail "publish の失�
 id=$(sed -n 's/.*mobro publish \([^ ]*\) .*/\1/p' <<<"$out")
 [ -n "$id" ] || fail "publish のやり直し方が出ない"
 echo '{"number":12,"repository_url":"https://api.github.com/repos/someone/thing"}' >"$T/app/runs/$id/input/issue.json"
+if FAIL_STAGE=check-issue mobro publish "$id" >/dev/null 2>&1; then fail "閉じた issue を PR にした"; fi
+[ ! -e "$CALLS/publish.args" ] || fail "閉じた issue なのに publish に進んだ"
 mobro publish "$id" >/dev/null
-[ "$(ls "$CALLS")" = "$(printf 'publish.args\npublish.env')" ] || fail "publish のほかの工程も動いた"
+[ "$(ls "$CALLS")" = "$(printf '%s\n' check-issue.args check-issue.env publish.args publish.env)" ] || fail "publish のほかの工程も動いた"
 has publish REPO=someone/thing
 has publish ISSUE=12
 secret publish GH_TOKEN=SECRET-write

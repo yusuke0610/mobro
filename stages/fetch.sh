@@ -14,20 +14,7 @@ git -c credential.helper= \
   exit 1
 } >&2
 
-error=$(gh api "repos/$REPO/issues/$ISSUE" 2>&1 >/input/issue.json) || {
-  echo "$error"
-  case $error in
-    *'HTTP 404'* | *'HTTP 410'*) echo "$REPO に issue #$ISSUE が見つかりません。番号を確かめてください。" ;;
-    *'HTTP 401'* | *'HTTP 403'*)
-      echo "MOBRO_GITHUB_READ_TOKEN で issue を読めません。"
-      echo "トークンの期限と、Issues が Read-only かを確かめてください。" ;;
-  esac
-  exit 1
-} >&2
-jq -e 'has("pull_request") | not' /input/issue.json >/dev/null \
-  || { echo "#$ISSUE は issue ではなく PR です" >&2; exit 1; }
-jq -e '.state == "open"' /input/issue.json >/dev/null \
-  || { echo "#$ISSUE は open ではありません" >&2; exit 1; }
+get_open_issue /input/issue.json
 jq -r '"# " + .title + "\n\n" + (.body // "")' /input/issue.json >/input/issue.md
 
 echo "base: $(git -C /input/src rev-parse HEAD)"
