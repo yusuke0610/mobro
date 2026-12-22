@@ -1,0 +1,183 @@
+#!/usr/bin/env bash
+# issue 1 件を、工程ごとに権限を分けたコンテナで PR にする。
+# macOS 標準の bash 3.2 でも動くように書く（連想配列や ${x,,} を使わない）。
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
+IMAGE=${MOBRO_IMAGE:-mobro:latest}
+
+# コンテナの中で使う uid。root で動かすとコンテナの中も root になるので避ける。
+RUN_UID=$(id -u)
+[ "$RUN_UID" -ne 0 ] || RUN_UID=1000
+
+die() { echo "mobro: $*" >&2; exit 1; }
+
+usage() {
+  cat <<'USAGE'
+使い方:
+  mobro build                                    イメージを作る
+  mobro run [<owner>/]<repo> <issue番号> [--dry-run]
+      --dry-run  パッチの検査まで行い、push も PR 作成もしない
+USAGE
+}
+
+need() { command -v "$1" >/dev/null 2>&1 || die "$1 が見つかりません"; }
+
+cmd_build() {
+  need docker
+  docker build --build-arg "MOBRO_UID=$RUN_UID" -t "$IMAGE" "$ROOT"
+}
+
+# export しない。.env の値は変数としてだけ持ち、渡す工程を下の stage_* で決める。
+load_env() {
+  CLAUDE_CODE_OAUTH_TOKEN='' ANTHROPIC_API_KEY=''
+  MOBRO_GITHUB_READ_TOKEN='' MOBRO_GITHUB_WRITE_TOKEN=''
+  MOBRO_OWNER='' MOBRO_SETUP_CMD='' MOBRO_VERIFY_CMD=''
+  export -n CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY \
+    MOBRO_GITHUB_READ_TOKEN MOBRO_GITHUB_WRITE_TOKEN
+  [ -f "$ROOT/.env" ] || die ".env がありません。.env.example を写して値を入れてください"
+  # shellcheck source=/dev/null
+  . "$ROOT/.env"
+}
+
+# どの工程にも同じ制限を掛ける。追加の引数はマウントと環境変数だけにする（ADR 0002）。
+container() {
+  local stage=$1
+  shift
+  docker run --rm --init \
+    --name "mobro-$RUN_ID-$stage" \
+    --user "$RUN_UID" \
+    --cap-drop ALL \
+    --security-opt no-new-privileges \
+    --pids-limit 4096 \
+    -v "$ROOT/stages:/mobro/stages:ro" \
+    -v "$ROOT/prompts:/mobro/prompts:ro" \
+    -e "REPO=$REPO" -e "ISSUE=$ISSUE" -e "RUN_ID=$RUN_ID" \
+    "$@" "$IMAGE" bash "/mobro/stages/$stage.sh"
+}
+
+# 秘密の値は「-e 名前」だけで渡す。値を書くと ps に見える。
+stage_fetch() {
+  GH_TOKEN=$MOBRO_GITHUB_READ_TOKEN container fetch \
+    -e GH_TOKEN -v "$RUN_DIR/input:/input"
+}
+
+stage_setup() {
+  container setup \
+    -e "SETUP_CMD=$SETUP_CMD" \
+    -v "$RUN_DIR/input:/input:ro" -v "$RUN_DIR/tree:/tree" \
+    -v "$NIX_VOLUME:/nix" -v "$HOME_VOLUME:/home/mobro"
+}
+
+stage_implement() {
+  CLAUDE_CODE_OAUTH_TOKEN=$CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY \
+    container implement \
+    -e "$CLAUDE_KEY" -e "VERIFY_CMD=$VERIFY_CMD" \
+    -v "$RUN_DIR/input:/input:ro" -v "$RUN_DIR/tree:/tree" -v "$RUN_DIR/claude:/out" \
+    -v "$NIX_VOLUME:/nix" -v "$HOME_VOLUME:/home/mobro"
+}
+
+stage_patch() {
+  container patch \
+    --network none \
+    -v "$RUN_DIR/input:/input:ro" -v "$RUN_DIR/tree:/tree:ro" -v "$RUN_DIR/patch:/patch"
+}
+
+stage_verify() {
+  container verify \
+    -e "SETUP_CMD=$SETUP_CMD" -e "VERIFY_CMD=$VERIFY_CMD" \
+    -v "$RUN_DIR/input:/input:ro" -v "$RUN_DIR/patch:/patch:ro" -v "$RUN_DIR/check:/check" \
+    -v "$NIX_VOLUME:/nix" -v "$HOME_VOLUME:/home/mobro"
+}
+
+stage_publish() {
+  GH_TOKEN=$MOBRO_GITHUB_WRITE_TOKEN container publish \
+    -e GH_TOKEN \
+    -v "$RUN_DIR/input:/input:ro" -v "$RUN_DIR/patch:/patch:ro" -v "$RUN_DIR/claude:/claude:ro"
+}
+
+run_stage() {
+  local stage=$1 log="$RUN_DIR/logs/$1.log" start=$SECONDS rc=0
+  echo "==> $stage"
+  "stage_$stage" 2>&1 | tee "$log" || rc=$?
+  printf '%s\t%s\t%s\n' "$stage" "$rc" "$((SECONDS - start))" >>"$RUN_DIR/timings.tsv"
+  [ "$rc" -eq 0 ] || die "$stage が失敗しました（終了コード $rc、$((SECONDS - start)) 秒）。ログ: $log"
+  echo "<== $stage（$((SECONDS - start)) 秒）"
+}
+
+cmd_run() {
+  local dry_run=0 target='' arg
+  ISSUE=''
+  for arg in "$@"; do
+    case $arg in
+      --dry-run) dry_run=1 ;;
+      -*) die "知らない引数です: $arg" ;;
+      *)
+        if [ -z "$target" ]; then target=$arg
+        elif [ -z "$ISSUE" ]; then ISSUE=$arg
+        else die "引数が多すぎます: $arg"
+        fi ;;
+    esac
+  done
+  [ -n "$target" ] && [ -n "$ISSUE" ] || { usage >&2; exit 2; }
+  [[ $ISSUE =~ ^[1-9][0-9]*$ ]] || die "issue 番号が数字ではありません: $ISSUE"
+
+  need docker
+  need jq
+  load_env
+
+  case $target in
+    */*) REPO=$target ;;
+    *)
+      [ -n "$MOBRO_OWNER" ] || die "所有者がありません。<owner>/<repo> で渡すか .env の MOBRO_OWNER を設定してください"
+      REPO=$MOBRO_OWNER/$target ;;
+  esac
+  [[ $REPO =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || die "リポジトリ名が正しくありません: $REPO"
+
+  if [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] && [ -n "$ANTHROPIC_API_KEY" ]; then
+    die "CLAUDE_CODE_OAUTH_TOKEN と ANTHROPIC_API_KEY は片方だけにしてください"
+  elif [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ]; then CLAUDE_KEY=CLAUDE_CODE_OAUTH_TOKEN
+  elif [ -n "$ANTHROPIC_API_KEY" ]; then CLAUDE_KEY=ANTHROPIC_API_KEY
+  else die ".env に CLAUDE_CODE_OAUTH_TOKEN か ANTHROPIC_API_KEY が必要です"
+  fi
+  [ -n "$MOBRO_GITHUB_READ_TOKEN" ] || die ".env に MOBRO_GITHUB_READ_TOKEN が必要です"
+  # 実装まで済ませてから鍵の不足で落ちないよう、先に見る。
+  [ "$dry_run" -eq 1 ] || [ -n "$MOBRO_GITHUB_WRITE_TOKEN" ] \
+    || die ".env に MOBRO_GITHUB_WRITE_TOKEN が必要です（--dry-run なら不要）"
+
+  SETUP_CMD=${MOBRO_SETUP_CMD:-make setup}
+  VERIFY_CMD=${MOBRO_VERIFY_CMD:-make test lint}
+  docker image inspect "$IMAGE" >/dev/null 2>&1 \
+    || die "イメージ $IMAGE がないか、docker に繋がりません。docker の起動を確かめ、mobro build を実行してください"
+
+  RUN_ID=$(date +%Y%m%d-%H%M%S)-$(printf '%s' "${REPO##*/}" | tr -c 'A-Za-z0-9_.-' '-')-$ISSUE
+  RUN_DIR=$ROOT/runs/$RUN_ID
+  # 道具と依存の置き場は、対象リポジトリごとに分けて次の実行でも使う。
+  local key
+  key=$(printf '%s' "$REPO" | tr '/' '-')-$RUN_UID
+  NIX_VOLUME=mobro-nix-$key
+  HOME_VOLUME=mobro-home-$key
+
+  mkdir -p "$ROOT/runs"
+  mkdir "$RUN_DIR" "$RUN_DIR"/{input,tree,claude,patch,check,logs}
+  if [ "$(id -u)" -eq 0 ]; then
+    chown "$RUN_UID" "$RUN_DIR"/{input,tree,claude,patch,check}
+  fi
+  echo "実行ID: $RUN_ID"
+
+  local stage
+  for stage in fetch setup implement patch verify; do run_stage "$stage"; done
+  if [ "$dry_run" -eq 1 ]; then
+    echo "dry-run なので push と PR 作成はしていません"
+  else
+    run_stage publish
+  fi
+  echo "成功しました。パッチ: $RUN_DIR/patch/change.patch"
+}
+
+case ${1:-} in
+  build) shift; [ $# -eq 0 ] || { usage >&2; exit 2; }; cmd_build ;;
+  run) shift; cmd_run "$@" ;;
+  -h | --help | help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

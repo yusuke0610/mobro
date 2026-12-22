@@ -1,0 +1,7 @@
+# 鍵。ひな型の .env.example だけを管理する
+.env
+.env.*
+!.env.example
+
+# 実行ごとの作業ツリーとログ
+runs/
