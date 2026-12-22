@@ -43,13 +43,14 @@ has() { grep -qxF -- "$2" "$CALLS/$1.args" || fail "$1 に $2 がない"; }
 secret() { [ "$(cat "$CALLS/$1.env")" = "$2" ] || fail "$1 に渡った秘密が違う: $(cat "$CALLS/$1.env")"; }
 
 mobro run thing 12 >/dev/null
-for s in fetch setup implement patch verify publish; do
+for s in preflight fetch setup implement patch verify publish; do
   has "$s" --cap-drop
   has "$s" ALL
   has "$s" no-new-privileges
   has "$s" REPO=someone/thing
   ! grep -q -e docker.sock -e privileged -e SECRET "$CALLS/$s.args" || fail "$s の引数に渡してはいけないものがある"
 done
+secret preflight GH_TOKEN=SECRET-write
 secret fetch GH_TOKEN=SECRET-read
 secret setup ''
 secret implement ANTHROPIC_API_KEY=SECRET-claude
@@ -63,6 +64,7 @@ echo "ok: 秘密と制限"
 sleep 1
 mobro run thing 12 --dry-run >/dev/null
 [ -e "$CALLS/verify.args" ] && [ ! -e "$CALLS/publish.args" ] || fail "dry-run が publish を呼んだ"
+[ ! -e "$CALLS/preflight.args" ] || fail "dry-run が書き込みトークンを使った"
 echo "ok: dry-run"
 
 sleep 1
@@ -94,3 +96,30 @@ for s in setup implement; do
   grep -qx "RAW-$s" <<<"$out" || fail "$s が失敗したのにログの最後が出ない"
 done
 echo "ok: 画面の出力"
+
+sleep 1
+if FAIL_STAGE=preflight mobro run thing 12 >/dev/null 2>&1; then fail "権限の不足を見逃した"; fi
+[ ! -e "$CALLS/fetch.args" ] || fail "権限が無いのに進んだ"
+sleep 1
+if out=$(FAIL_STAGE=publish mobro run thing 12 2>&1); then fail "publish の失敗を見逃した"; fi
+id=$(sed -n 's/.*mobro publish \([^ ]*\) .*/\1/p' <<<"$out")
+[ -n "$id" ] || fail "publish のやり直し方が出ない"
+echo '{"number":12,"repository_url":"https://api.github.com/repos/someone/thing"}' >"$T/app/runs/$id/input/issue.json"
+mobro publish "$id" >/dev/null
+[ "$(ls "$CALLS")" = "$(printf 'publish.args\npublish.env')" ] || fail "publish のほかの工程も動いた"
+has publish REPO=someone/thing
+has publish ISSUE=12
+secret publish GH_TOKEN=SECRET-write
+if mobro publish "$id" >/dev/null 2>&1; then fail "同じ実行を 2 回 PR にした"; fi
+sleep 1
+if out=$(FAIL_STAGE=verify mobro run thing 12 --dry-run 2>&1); then fail "verify の失敗を見逃した"; fi
+id=$(sed -n 's|^ログ: .*/runs/\(.*\)/logs$|\1|p' <<<"$out")
+[ -n "$id" ] || fail "ログの場所が出ない"
+if mobro publish "$id" >/dev/null 2>&1; then fail "検査を通っていない実行を PR にした"; fi
+if mobro publish ../x >/dev/null 2>&1; then fail "実行ID でないものを受け取った"; fi
+echo "ok: 権限の確認と publish のやり直し"
+
+echo 'MOBRO_OWNER=github_pat_SECRET' >>"$T/app/.env"
+if out=$(mobro run thing 12 2>&1); then fail "MOBRO_OWNER の誤りを見逃した"; fi
+! grep -q SECRET <<<"$out" || fail "MOBRO_OWNER の値が画面に出た"
+echo "ok: 鍵を画面に出さない"

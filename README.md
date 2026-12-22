@@ -16,6 +16,7 @@ cp .env.example .env   # 値を入れる。コミットしない
 bin/mobro build
 bin/mobro run etoki 123 --dry-run   # パッチの検査まで。push も PR 作成もしない
 bin/mobro run etoki 123             # PR まで作る
+bin/mobro publish <実行ID>          # 検査を通った実行を PR にする。Claude は動かさない
 ```
 
 docker の VM は、止まっていれば `bin/mobro` が起動する。mobro 専用なので、
@@ -31,9 +32,11 @@ VM の大きさは `MOBRO_VM_CPUS`（既定 4）と `MOBRO_VM_MEMORY`（既定 8
 
 ## 工程
 
-`fetch` → `setup` → `implement` → `patch` → `verify` → `publish`
+`preflight` → `fetch` → `setup` → `implement` → `patch` → `verify` → `publish`
 
-`--dry-run` は `verify` で止まる。工程ごとの権限は
+`preflight` は、push と PR 作成の権限があるかを先に確かめる。`--dry-run` は
+`preflight` を飛ばし、`verify` で止まる。`publish` だけが失敗したときと、
+`--dry-run` の結果を PR にするときは、`mobro publish` で続きから行える。工程ごとの権限は
 [ADR 0002](docs/adr/0002-separate-privileges-by-stage.md) にある。
 
 対象リポジトリには `make setup` と `make test lint` があるものとする
