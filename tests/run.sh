@@ -17,6 +17,11 @@ if [ "$1" = info ] && [ -n "${DOCKER_DOWN:-}" ]; then exit 1; fi
 stage=$(basename "${!#}" .sh)
 printf '%s\n' "$@" >"$CALLS/$stage.args"
 env | grep -o '^[A-Z_]*=.*SECRET.*' >"$CALLS/$stage.env" || true
+echo "RAW-$stage"
+if [ "$stage" = implement ]; then
+  printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"直す\u001b[2J"},{"type":"tool_use","name":"Edit","input":{"file_path":"/tree/a.go"}}]}}'
+fi
+sleep "${STAGE_SLEEP:-0}"
 [ "${FAIL_STAGE:-}" != "$stage" ] || exit 7
 D
 cat >"$T/bin/colima" <<'D'
@@ -73,3 +78,19 @@ has colima --activate=false
 if DOCKER_DOWN=1 MOBRO_COLIMA_PROFILE='' mobro build >/dev/null 2>&1; then fail "docker に繋がらないのに進んだ"; fi
 [ ! -e "$CALLS/colima.args" ] || fail "flake の環境の外で VM を起動した"
 echo "ok: VM の起動"
+
+sleep 1
+out=$(mobro run thing 12 --dry-run)
+! grep -q -e RAW- -e '"type"' -e $'\033' <<<"$out" || fail "生のログか制御文字が画面に出た"
+grep -qF 'Claude: 直す' <<<"$out" || fail "Claude の発言が画面に出ない"
+grep -qxF '    - Edit a.go' <<<"$out" || fail "Claude の使った道具が画面に出ない"
+grep -qx RAW-setup "$T"/app/runs/*/logs/setup.log || fail "ログがファイルに残っていない"
+sleep 1
+out=$(mobro run thing 12 --dry-run --verbose)
+grep -qx RAW-setup <<<"$out" || fail "--verbose で生のログが出ない"
+for s in setup implement; do
+  sleep 1
+  if out=$(FAIL_STAGE=$s mobro run thing 12 --dry-run 2>&1); then fail "$s の失敗を見逃した"; fi
+  grep -qx "RAW-$s" <<<"$out" || fail "$s が失敗したのにログの最後が出ない"
+done
+echo "ok: 画面の出力"
