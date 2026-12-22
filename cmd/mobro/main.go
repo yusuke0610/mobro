@@ -1,0 +1,191 @@
+// mobro は issue 1 件を、工程ごとに権限を分けたコンテナで PR にする。
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+const usage = `使い方:
+  bin/mobro                                          チャットで操作する（Claude Code が要る）
+  bin/mobro build                                    イメージを作る
+  bin/mobro run [<owner>/]<repo> <issue番号> [--dry-run] [--verbose]
+      --dry-run  パッチの検査まで行い、push も PR 作成もしない
+      --verbose  工程のログを省かずに画面にも出す
+  bin/mobro issues [<owner>/]<repo> [<issue番号>]    open な issue の一覧か、1 件の本文を出す
+  bin/mobro publish <実行ID> [--verbose]
+      検査を通った実行のパッチから、push と PR 作成だけを行う
+`
+
+// errUsage は引数の形の誤り。使い方を出して 2 で終わる。
+var errUsage = errors.New("usage")
+
+var issuePattern = regexp.MustCompile(`^[1-9][0-9]*$`)
+
+// app は 1 回の呼び出しで変わらないもの。
+type app struct {
+	root  string // リポジトリの場所
+	self  string // 案内に出す、呼ばれたときの名前
+	image string
+	uid   string // コンテナの中で使う uid
+}
+
+func newApp() (*app, error) {
+	root := os.Getenv("MOBRO_ROOT")
+	if root == "" {
+		return nil, errors.New("bin/mobro から実行してください")
+	}
+	a := &app{root: root, self: os.Getenv("MOBRO_SELF"), image: os.Getenv("MOBRO_IMAGE")}
+	if a.self == "" {
+		a.self = "bin/mobro"
+	}
+	if a.image == "" {
+		a.image = "mobro:latest"
+	}
+	// root で動かすとコンテナの中も root になるので避ける。
+	uid := os.Getuid()
+	if uid == 0 {
+		uid = 1000
+	}
+	a.uid = strconv.Itoa(uid)
+	return a, nil
+}
+
+func main() {
+	watchSignals()
+	err := dispatch(os.Args[1:])
+	var exit exitError
+	switch {
+	case err == nil:
+	case interrupted():
+		fmt.Fprintln(os.Stderr, "mobro: 中断しました")
+		os.Exit(130)
+	case errors.Is(err, errUsage):
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	case errors.As(err, &exit):
+		os.Exit(int(exit))
+	default:
+		fmt.Fprintf(os.Stderr, "mobro: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func dispatch(args []string) error {
+	a, err := newApp()
+	if err != nil {
+		return err
+	}
+	if len(args) == 0 {
+		if !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
+			return errUsage
+		}
+		return a.chat()
+	}
+	command, rest := args[0], args[1:]
+	switch command {
+	case "build":
+		if len(rest) > 0 {
+			return errUsage
+		}
+		return a.build()
+	case "run":
+		return a.run(rest)
+	case "publish":
+		return a.publish(rest)
+	case "issues":
+		return a.issues(rest)
+	case "-h", "--help", "help":
+		fmt.Print(usage)
+		return nil
+	default:
+		return errUsage
+	}
+}
+
+// parseArgs は位置引数を max 個まで受け取り、flags にある旗を立てる。
+func parseArgs(args []string, max int, flags map[string]*bool) ([]string, error) {
+	var positional []string
+	for _, arg := range args {
+		if flag, ok := flags[arg]; ok {
+			*flag = true
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
+			return nil, fmt.Errorf("知らない引数です: %s", arg)
+		}
+		if len(positional) == max {
+			return nil, fmt.Errorf("引数が多すぎます: %s", arg)
+		}
+		positional = append(positional, arg)
+	}
+	return positional, nil
+}
+
+func (a *app) issues(args []string) error {
+	if len(args) != 1 && len(args) != 2 {
+		return errUsage
+	}
+	issue := ""
+	if len(args) == 2 {
+		issue = args[1]
+	}
+	if issue != "" && !issuePattern.MatchString(issue) {
+		return fmt.Errorf("issue 番号が数字ではありません: %s", issue)
+	}
+	if err := need("docker"); err != nil {
+		return err
+	}
+	cfg, err := loadConfig(a.root)
+	if err != nil {
+		return err
+	}
+	repo, err := cfg.resolveRepo(args[0])
+	if err != nil {
+		return err
+	}
+	if cfg.readToken == "" {
+		return errors.New(".env に MOBRO_GITHUB_READ_TOKEN が必要です")
+	}
+	if err := a.requireImage(os.Stderr); err != nil {
+		return err
+	}
+	j := &job{app: a, cfg: cfg, repo: repo, issue: issue, runID: fmt.Sprintf("issues-%d", os.Getpid())}
+	out := &plainWriter{w: os.Stdout}
+	if code := j.container("issues", ghToken(cfg.readToken), nil, out, os.Stderr); code != 0 {
+		return exitError(code)
+	}
+	return nil
+}
+
+// exitError は、子が理由を出し終えた失敗。同じ終了コードで黙って終わる。
+type exitError int
+
+func (e exitError) Error() string {
+	return fmt.Sprintf("終了コード %d で失敗しました", int(e))
+}
+
+// plainWriter は改行とタブのほかの制御文字を落とす。外から来た文に端末を操作させない。
+type plainWriter struct{ w io.Writer }
+
+func (p *plainWriter) Write(b []byte) (int, error) {
+	if _, err := p.w.Write(plain(b)); err != nil {
+		return 0, err
+	}
+	return len(b), nil
+}
+
+func plain(b []byte) []byte {
+	out := make([]byte, 0, len(b))
+	for _, c := range b {
+		if c == '\n' || c == '\t' || (c >= 0x20 && c != 0x7f) {
+			out = append(out, c)
+		}
+	}
+	return out
+}

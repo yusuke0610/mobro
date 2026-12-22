@@ -10,6 +10,7 @@ issue 1 件から PR を 1 つ作るまでに、取得、準備、実装、検�
 ## 決定
 
 - `bin/mobro` は bash で書き、ホストには docker と jq だけを求める
+  （本体は [ADR 0005](0005-go-and-scope.md) で Go に変えた。工程は bash のまま）
   （その用意は [ADR 0004](0004-docker-from-flake.md) で flake に任せた）。
 - 工程は `stages/` の 1 ファイルずつにし、毎回新しいコンテナで動かす。
 - 工程の間の受け渡しは `runs/<実行ID>/` のファイルだけにする。

@@ -8,3 +8,6 @@ runs/
 
 # direnv のキャッシュ
 .direnv/
+
+# bin/mobro がビルドした実行ファイル
+.build/
