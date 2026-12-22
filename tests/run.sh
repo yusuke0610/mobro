@@ -18,6 +18,12 @@ stage=$(basename "${!#}" .sh)
 printf '%s\n' "$@" >"$CALLS/$stage.args"
 env | grep -o '^[A-Z_]*=.*SECRET.*' >"$CALLS/$stage.env" || true
 echo "RAW-$stage"
+echo "警告: from-$stage"
+for a in "$@"; do
+  case $a in
+    *:/out) echo '{"type":"result","is_error":false,"permission_denials":[{"tool_name":"Bash","tool_input":{"command":"go test\u001b[2J ./..."}}]}' >"${a%:/out}/events.jsonl" ;;
+  esac
+done
 if [ "$stage" = implement ]; then
   printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"直す\u001b[2J"},{"type":"tool_use","name":"Edit","input":{"file_path":"/tree/a.go"}}]}}'
 fi
@@ -43,14 +49,15 @@ has() { grep -qxF -- "$2" "$CALLS/$1.args" || fail "$1 に $2 がない"; }
 secret() { [ "$(cat "$CALLS/$1.env")" = "$2" ] || fail "$1 に渡った秘密が違う: $(cat "$CALLS/$1.env")"; }
 
 mobro run thing 12 >/dev/null
-for s in preflight fetch setup implement patch verify publish; do
+for s in preflight-claude preflight-write fetch setup implement patch verify publish; do
   has "$s" --cap-drop
   has "$s" ALL
   has "$s" no-new-privileges
   has "$s" REPO=someone/thing
   ! grep -q -e docker.sock -e privileged -e SECRET "$CALLS/$s.args" || fail "$s の引数に渡してはいけないものがある"
 done
-secret preflight GH_TOKEN=SECRET-write
+secret preflight-claude ANTHROPIC_API_KEY=SECRET-claude
+secret preflight-write GH_TOKEN=SECRET-write
 secret fetch GH_TOKEN=SECRET-read
 secret setup ''
 secret implement ANTHROPIC_API_KEY=SECRET-claude
@@ -64,7 +71,8 @@ echo "ok: 秘密と制限"
 sleep 1
 mobro run thing 12 --dry-run >/dev/null
 [ -e "$CALLS/verify.args" ] && [ ! -e "$CALLS/publish.args" ] || fail "dry-run が publish を呼んだ"
-[ ! -e "$CALLS/preflight.args" ] || fail "dry-run が書き込みトークンを使った"
+[ -e "$CALLS/preflight-claude.args" ] || fail "dry-run が Claude の鍵を確かめない"
+[ ! -e "$CALLS/preflight-write.args" ] || fail "dry-run が書き込みトークンを使った"
 echo "ok: dry-run"
 
 sleep 1
@@ -86,6 +94,9 @@ out=$(mobro run thing 12 --dry-run)
 ! grep -q -e RAW- -e '"type"' -e $'\033' <<<"$out" || fail "生のログか制御文字が画面に出た"
 grep -qF 'Claude: 直す' <<<"$out" || fail "Claude の発言が画面に出ない"
 grep -qxF '    - Edit a.go' <<<"$out" || fail "Claude の使った道具が画面に出ない"
+grep -qxF '    警告: from-fetch' <<<"$out" || fail "警告が画面に出ない"
+! grep -q -e from-setup -e from-verify <<<"$out" || fail "対象のコードの出力を警告として出した"
+grep -qF -- '- Bash go test' <<<"$out" || fail "断られた操作が画面に出ない"
 grep -qx RAW-setup "$T"/app/runs/*/logs/setup.log || fail "ログがファイルに残っていない"
 sleep 1
 out=$(mobro run thing 12 --dry-run --verbose)
@@ -98,8 +109,12 @@ done
 echo "ok: 画面の出力"
 
 sleep 1
-if FAIL_STAGE=preflight mobro run thing 12 >/dev/null 2>&1; then fail "権限の不足を見逃した"; fi
-[ ! -e "$CALLS/fetch.args" ] || fail "権限が無いのに進んだ"
+for s in preflight-claude preflight-write; do
+  if FAIL_STAGE=$s mobro run thing 12 >/dev/null 2>&1; then fail "$s の失敗を見逃した"; fi
+  [ ! -e "$CALLS/fetch.args" ] || fail "$s が失敗したのに進んだ"
+  [ -e "$CALLS/preflight-write.args" ] || fail "$s が失敗して残りを確かめなかった"
+  sleep 1
+done
 sleep 1
 if out=$(FAIL_STAGE=publish mobro run thing 12 2>&1); then fail "publish の失敗を見逃した"; fi
 id=$(sed -n 's/.*mobro publish \([^ ]*\) .*/\1/p' <<<"$out")

@@ -79,8 +79,15 @@ container() {
 }
 
 # 秘密の値は「-e 名前」だけで渡す。値を書くと ps に見える。
+# 秘密ごとにコンテナを分ける。一度に直せるよう、失敗しても残りを確かめる。
 stage_preflight() {
-  GH_TOKEN=$MOBRO_GITHUB_WRITE_TOKEN container preflight -e GH_TOKEN
+  local rc=0
+  CLAUDE_CODE_OAUTH_TOKEN=$CLAUDE_CODE_OAUTH_TOKEN ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY \
+    container preflight-claude -e "$CLAUDE_KEY" || rc=1
+  if [ "$DRY_RUN" -eq 0 ]; then
+    GH_TOKEN=$MOBRO_GITHUB_WRITE_TOKEN container preflight-write -e GH_TOKEN || rc=1
+  fi
+  return "$rc"
 }
 
 stage_fetch() {
@@ -124,7 +131,7 @@ stage_publish() {
 
 describe() {
   case $1 in
-    preflight) echo "push と PR 作成の権限を確かめる" ;;
+    preflight) echo "鍵と権限を確かめる" ;;
     fetch) echo "コードと issue を取得する" ;;
     setup) echo "道具と依存を準備する（${SETUP_CMD}）" ;;
     implement) echo "Claude が実装する" ;;
@@ -143,11 +150,13 @@ ticker() {
   done
 }
 
+# jq で使う。制御文字を落として 1 行に縮める。
+JQ_LINE='def line: gsub("[[:cntrl:]]+"; " ") | if length > 100 then .[0:100] + "…" else . end;'
+
 # Claude の JSON のイベントから、発言と使った道具だけを 1 行ずつ出す。
 # 中身は信用できないので、端末を操作する制御文字は落とす。
 claude_progress() {
-  jq --unbuffered -Rr '
-    def line: gsub("[[:cntrl:]]+"; " ") | if length > 100 then .[0:100] + "…" else . end;
+  jq --unbuffered -Rr "$JQ_LINE"'
     fromjson? | select(.type? == "assistant") | .message.content[]?
     | if .type == "text" then "    Claude: " + (.text | line)
       elif .type == "tool_use" then
@@ -184,6 +193,11 @@ run_stage() {
       || echo "原因を直したら、mobro publish $RUN_ID でここだけやり直せます" >&2
     die "$stage が失敗しました（終了コード ${rc}、$((SECONDS - start)) 秒）。ログ: $log"
   fi
+  # 対象のコードが動く工程の出力は、mobro の警告に見せかけられるので拾わない。
+  case $stage in
+    preflight | fetch | patch)
+      [ "$VERBOSE" -eq 1 ] || sed -n 's/^警告: /    警告: /p' "$log" | plain ;;
+  esac
   echo "    完了（$((SECONDS - start)) 秒）"
 }
 
@@ -202,6 +216,13 @@ report() {
     plain <"$RUN_DIR/patch/change.stat"
   fi
   printf '\nパッチ: %s\n' "$RUN_DIR/patch/change.patch"
+  local denied
+  denied=$(jq -Rr "$JQ_LINE"' fromjson? | select(.type? == "result") | .permission_denials[]?
+    | "- " + (.tool_name + " " + ((.tool_input.command // .tool_input.file_path // "") | tostring) | line)' \
+    "$RUN_DIR/claude/events.jsonl" 2>/dev/null) || true
+  if [ -n "$denied" ]; then
+    printf '\n--- Claude が許可されず断られた操作（許可は stages/implement.sh で決める）\n%s\n\n' "$denied"
+  fi
   # publish の最後の行が PR の URL になる。
   if [ -s "$RUN_DIR/logs/publish.log" ]; then
     printf 'PR: %s\n' "$(tail -n 1 "$RUN_DIR/logs/publish.log" | plain)"
@@ -215,11 +236,12 @@ require_image() {
 }
 
 cmd_run() {
-  local dry_run=0 target='' arg
+  local target='' arg
+  DRY_RUN=0
   ISSUE='' VERBOSE=0
   for arg in "$@"; do
     case $arg in
-      --dry-run) dry_run=1 ;;
+      --dry-run) DRY_RUN=1 ;;
       --verbose) VERBOSE=1 ;;
       -*) die "知らない引数です: $arg" ;;
       *)
@@ -255,7 +277,7 @@ cmd_run() {
   fi
   [ -n "$MOBRO_GITHUB_READ_TOKEN" ] || die ".env に MOBRO_GITHUB_READ_TOKEN が必要です"
   # 実装まで済ませてから鍵の不足で落ちないよう、先に見る。
-  [ "$dry_run" -eq 1 ] || [ -n "$MOBRO_GITHUB_WRITE_TOKEN" ] \
+  [ "$DRY_RUN" -eq 1 ] || [ -n "$MOBRO_GITHUB_WRITE_TOKEN" ] \
     || die ".env に MOBRO_GITHUB_WRITE_TOKEN が必要です（--dry-run なら不要）"
 
   SETUP_CMD=${MOBRO_SETUP_CMD:-make setup}
@@ -280,13 +302,12 @@ cmd_run() {
   echo
 
   local stage
-  STAGE_NO=0 STAGE_COUNT=$((dry_run ? 5 : 7))
-  [ "$dry_run" -eq 1 ] || run_stage preflight
-  for stage in fetch setup implement patch verify; do run_stage "$stage"; done
-  [ "$dry_run" -eq 1 ] || run_stage publish
+  STAGE_NO=0 STAGE_COUNT=$((7 - DRY_RUN))
+  for stage in preflight fetch setup implement patch verify; do run_stage "$stage"; done
+  [ "$DRY_RUN" -eq 1 ] || run_stage publish
 
   report
-  if [ "$dry_run" -eq 1 ]; then echo "dry-run なので push と PR 作成はしていません。mobro publish $RUN_ID で PR にできます"; fi
+  if [ "$DRY_RUN" -eq 1 ]; then echo "dry-run なので push と PR 作成はしていません。mobro publish $RUN_ID で PR にできます"; fi
 }
 
 cmd_publish() {
