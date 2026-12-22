@@ -15,11 +15,11 @@ die() { echo "mobro: $*" >&2; exit 1; }
 usage() {
   cat <<'USAGE'
 使い方:
-  mobro build                                    イメージを作る
-  mobro run [<owner>/]<repo> <issue番号> [--dry-run] [--verbose]
+  bin/mobro build                                    イメージを作る
+  bin/mobro run [<owner>/]<repo> <issue番号> [--dry-run] [--verbose]
       --dry-run  パッチの検査まで行い、push も PR 作成もしない
       --verbose  工程のログを省かずに画面にも出す
-  mobro publish <実行ID> [--verbose]
+  bin/mobro publish <実行ID> [--verbose]
       検査を通った実行のパッチから、push と PR 作成だけを行う
 USAGE
 }
@@ -191,7 +191,7 @@ run_stage() {
       echo "---"
     fi >&2
     [ "$stage" != publish ] \
-      || echo "原因を直したら、mobro publish $RUN_ID でここだけやり直せます" >&2
+      || echo "原因を直したら、$0 publish $RUN_ID でここだけやり直せます" >&2
     die "$stage が失敗しました（終了コード ${rc}、$((SECONDS - start)) 秒）。ログ: $log"
   fi
   # 対象のコードが動く工程の出力は、mobro の警告に見せかけられるので拾わない。
@@ -233,7 +233,7 @@ report() {
 require_image() {
   ensure_docker
   docker image inspect "$IMAGE" >/dev/null 2>&1 \
-    || die "イメージ $IMAGE がありません。mobro build を実行してください"
+    || die "イメージ $IMAGE がありません。$0 build を実行してください"
 }
 
 cmd_run() {
@@ -308,7 +308,7 @@ cmd_run() {
   [ "$DRY_RUN" -eq 1 ] || run_stage publish
 
   report
-  if [ "$DRY_RUN" -eq 1 ]; then echo "dry-run なので push と PR 作成はしていません。mobro publish $RUN_ID で PR にできます"; fi
+  if [ "$DRY_RUN" -eq 1 ]; then echo "dry-run なので push と PR 作成はしていません。$0 publish $RUN_ID で PR にできます"; fi
 }
 
 cmd_publish() {
