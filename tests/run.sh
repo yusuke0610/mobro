@@ -141,3 +141,29 @@ echo 'MOBRO_OWNER=github_pat_SECRET' >>"$T/app/.env"
 if out=$(mobro run thing 12 2>&1); then fail "MOBRO_OWNER の誤りを見逃した"; fi
 ! grep -q SECRET <<<"$out" || fail "MOBRO_OWNER の値が画面に出た"
 echo "ok: 鍵を画面に出さない"
+
+sed -i.bak '/^MOBRO_OWNER=github_pat/d' "$T/app/.env"
+mobro issues thing >/dev/null
+has issues REPO=someone/thing
+secret issues GH_TOKEN=SECRET-read
+cat >"$T/bin/claude" <<'D'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >"$CALLS/chat.args"
+env | grep SECRET >"$CALLS/chat.env" || true
+D
+chmod +x "$T/bin/claude"
+if mobro </dev/null >/dev/null 2>&1; then fail "端末でないのにチャットを開いた"; fi
+# 端末が要るので、script で疑似端末を作る。引数の形が macOS と Linux で違う。
+rm -rf "$CALLS"; mkdir "$CALLS"
+if [ "$(uname)" = Darwin ]; then
+  PATH="$T/bin:$PATH" script -q /dev/null "$T/app/bin/mobro" </dev/null >/dev/null
+else
+  PATH="$T/bin:$PATH" script -qec "$T/app/bin/mobro" /dev/null </dev/null >/dev/null
+fi
+has chat manual
+has chat --strict-mcp-config
+grep -q '「someone」' "$CALLS/chat.args" || fail "チャットに所有者が伝わらない"
+secret chat ''
+jq -e '.permissions | (.ask | index("Bash(bin/mobro publish *)")) and (.allow | any(test("publish")) | not)' \
+  "$ROOT/prompts/chat-settings.json" >/dev/null || fail "確認なしで publish できる"
+echo "ok: チャット"

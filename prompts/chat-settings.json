@@ -1,0 +1,7 @@
+{
+  "permissions": {
+    "allow": ["Bash(bin/mobro issues *)", "Bash(bin/mobro run * --dry-run)"],
+    "ask": ["Bash(bin/mobro publish *)"],
+    "deny": ["Read(./.env)"]
+  }
+}

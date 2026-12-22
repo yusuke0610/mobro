@@ -30,6 +30,12 @@ colima delete -p mobro   # VM を消す
 VM の大きさは `MOBRO_VM_CPUS`（既定 4）と `MOBRO_VM_MEMORY`（既定 8、GiB）で変えられる。
 シェルの環境変数として渡し、`.env` には書かない。
 
+## チャットで使う
+
+`mobro` とだけ打つと、Claude Code が mobro の案内役として開く（[Claude Code](https://claude.com/claude-code)
+が要る）。「etoki の issue を見せて」「605 をやって」のように頼むと、`run --dry-run` を
+動かして結果を説明する。PR を作る前には必ず確認を求める。`.env` の鍵は渡さない。
+
 ## 工程
 
 `preflight` → `fetch` → `setup` → `implement` → `patch` → `verify` → `publish`
