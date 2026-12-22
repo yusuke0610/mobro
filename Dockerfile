@@ -16,11 +16,14 @@ RUN apt-get update \
 
 # デーモンも build user も使わない単独利用の Nix。Nix の sandbox は名前空間を作る
 # 権限が要り、--cap-drop ALL と両立しないので切る。隔離はコンテナが受け持つ。
+# store を明示するのは、自動だと空の /nix を見てホームの下の chroot store に
+# 切り替わり、/nix/store を指すビルドが失敗するため。
 RUN mkdir -p /etc/nix \
     && printf '%s\n' \
         'experimental-features = nix-command flakes' \
         'sandbox = false' \
         'build-users-group =' \
+        'store = local' \
         > /etc/nix/nix.conf \
     && git config --system --add safe.directory '*'
 
