@@ -26,6 +26,15 @@ get_issue() {
   } >&2
 }
 
+# PR が open でなければ失敗する。読み取りトークンで足りるよう、issue の API で見る。
+require_open_pr() {
+  local state
+  state=$(gh api "repos/$REPO/issues/$PR_NUMBER" --jq .state) \
+    || { echo "PR #$PR_NUMBER を読めません" >&2; return 1; }
+  [ "$state" = open ] \
+    || { echo "PR #$PR_NUMBER は open ではありません。マージしたあとの直しは、新しい issue にしてください" >&2; return 1; }
+}
+
 # issue を書き出す。読めないとき、PR のとき、open でないときは失敗する。
 get_open_issue() {
   local out=$1

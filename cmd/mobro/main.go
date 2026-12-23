@@ -19,9 +19,10 @@ const usage = `使い方:
       --verbose  工程のログを省かずに画面にも出す
   bin/mobro issues [<owner>/]<repo> [<issue番号>]    open な issue の一覧か、1 件の本文を出す
   bin/mobro continue <実行ID> '<直してほしいこと>' [--verbose]
-      前の実行の会話と変更を引き継いで直す。push も PR 作成もしない
+      前の実行の会話と変更を引き継いで直す。PR にした実行なら、PR の今の状態から
+      直す。push も PR 作成もしない
   bin/mobro publish <実行ID> [--verbose]
-      検査を通った実行のパッチから、push と PR 作成だけを行う
+      検査を通った実行のパッチから、push と PR 作成だけを行う。PR の続きなら同じ PR に足す
 `
 
 // errUsage は引数の形の誤り。使い方を出して 2 で終わる。

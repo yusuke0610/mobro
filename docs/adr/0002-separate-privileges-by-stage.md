@@ -17,7 +17,7 @@ issue の本文と対象リポジトリのコードは、外から来た入力�
 | implement | Claude の鍵                                                                                 | する               | あり         |
 | patch     | なし                                                                                        | しない             | なし         |
 | verify    | なし                                                                                        | する               | あり         |
-| publish   | `MOBRO_GITHUB_WRITE_TOKEN`、直前の issue の確認に `MOBRO_GITHUB_READ_TOKEN`（コンテナは別） | しない             | あり         |
+| publish   | `MOBRO_GITHUB_WRITE_TOKEN`、直前の issue と PR の確認に `MOBRO_GITHUB_READ_TOKEN`（コンテナは別） | しない             | あり         |
 
 - GitHub のトークンを持つ工程では、対象のコードを実行しない。
 - 全工程に `--cap-drop ALL` と `no-new-privileges` を付け、root 以外で動かす。

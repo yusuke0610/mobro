@@ -27,6 +27,10 @@ type job struct {
 	// 続きの実行のときだけ入る。
 	parent   *job
 	resumeID string
+	// 反映する先の PR。新しく PR を作る実行では nil。
+	pr *pullRequest
+	// PR の今の状態から始めるとき true。前の変更は PR に入っているので、パッチを当てない。
+	fromPR bool
 
 	stageNo, stageCount int
 }
@@ -95,9 +99,13 @@ func (j *job) fetch() stage {
 }
 
 func (j *job) setup() stage {
+	var previous []string
+	if !j.fromPR {
+		previous = j.parentMount("patch")
+	}
 	return stage{"setup", "道具と依存を準備する（" + j.cfg.setupCmd + "）", func(out io.Writer) int {
 		return j.container("setup", nil, join(
-			[]string{"-e", "SETUP_CMD=" + j.cfg.setupCmd}, j.parentMount("patch"),
+			[]string{"-e", "SETUP_CMD=" + j.cfg.setupCmd}, previous,
 			j.mount("input", "/input:ro"), j.mount("tree", "/tree"), j.volumes()), out, out)
 	}, false}
 }
@@ -133,7 +141,11 @@ func (j *job) verify() stage {
 }
 
 func (j *job) publishStage() stage {
-	return stage{"publish", "push して PR を作る", func(out io.Writer) int {
+	desc := "push して PR を作る"
+	if j.pr != nil {
+		desc = fmt.Sprintf("PR #%d に足す", j.pr.Number)
+	}
+	return stage{"publish", desc, func(out io.Writer) int {
 		if code := j.container("check-issue", ghToken(j.cfg.readToken), nil, out, out); code != 0 {
 			return code
 		}

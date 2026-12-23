@@ -82,6 +82,9 @@ func (j *job) container(script string, s *secret, extra []string, stdout, stderr
 		"-v", j.root + "/prompts:/mobro/prompts:ro",
 		"-e", "REPO=" + j.repo, "-e", "ISSUE=" + j.issue, "-e", "RUN_ID=" + j.runID,
 	}
+	if j.pr != nil {
+		args = append(args, "-e", fmt.Sprintf("PR_NUMBER=%d", j.pr.Number), "-e", "PR_BRANCH="+j.pr.Branch)
+	}
 	if s != nil {
 		args = append(args, "-e", s.name)
 	}

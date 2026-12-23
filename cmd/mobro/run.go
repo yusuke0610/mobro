@@ -68,14 +68,28 @@ func (a *app) run(args []string) error {
 	j.report()
 	if j.dryRun {
 		j.printNext()
+		return nil
 	}
+	return j.finishPR()
+}
+
+// finishPR は、できた PR を残し、直したくなったときの次の手を出す。
+func (j *job) finishPR() error {
+	if err := j.recordPR(); err != nil {
+		return err
+	}
+	fmt.Printf("\nPR を見て直したくなったら:\n  %s continue %s '直してほしいこと'\n", j.self, j.runID)
 	return nil
 }
 
 // printNext は、PR を作らずに終わった実行の次の手を出す。
 func (j *job) printNext() {
-	fmt.Printf("\nまだ PR は作っていません。\n  PR にする:     %s publish %s\n  続きから直す: %s continue %s '直してほしいこと'\n",
-		j.self, j.runID, j.self, j.runID)
+	state, next := "まだ PR は作っていません。", "PR にする:    "
+	if j.pr != nil {
+		state, next = fmt.Sprintf("まだ PR #%d には足していません。", j.pr.Number), "PR に足す:    "
+	}
+	fmt.Printf("\n%s\n  %s %s publish %s\n  続きから直す: %s continue %s '直してほしいこと'\n",
+		state, next, j.self, j.runID, j.self, j.runID)
 }
 
 // prepare は実行ID を決め、記録の置き場を作る。
@@ -155,16 +169,23 @@ func (a *app) publish(args []string) error {
 	if err := j.readIssue(); err != nil {
 		return err
 	}
+	if j.pr, err = j.readPR(); err != nil {
+		return err
+	}
 	if err := a.requireImage(os.Stdout); err != nil {
 		return err
 	}
 
-	fmt.Printf("%s の issue #%s のパッチを PR にします\n", j.repo, j.issue)
+	if j.pr != nil {
+		fmt.Printf("%s の issue #%s のパッチを PR #%d に足します\n", j.repo, j.issue, j.pr.Number)
+	} else {
+		fmt.Printf("%s の issue #%s のパッチを PR にします\n", j.repo, j.issue)
+	}
 	if err := j.runStages([]stage{j.publishStage()}); err != nil {
 		return err
 	}
 	j.report()
-	return nil
+	return j.finishPR()
 }
 
 // succeeded は、その工程が一度でも成功したかを返す。
@@ -210,9 +231,7 @@ func (j *job) report() {
 	if denied := deniedTools(j.path("claude", "events.jsonl")); len(denied) > 0 {
 		fmt.Printf("\n--- Claude が許可されず断られた操作（許可は stages/implement.sh で決める）\n%s\n\n", strings.Join(denied, "\n"))
 	}
-	// publish の最後の行が PR の URL になる。
-	if b, _ := os.ReadFile(j.path("logs", "publish.log")); len(b) > 0 {
-		lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
-		fmt.Printf("PR: %s\n", plain([]byte(lines[len(lines)-1])))
+	if url := j.prURL(); url != "" {
+		fmt.Printf("PR: %s\n", url)
 	}
 }
