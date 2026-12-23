@@ -6,7 +6,7 @@ GitHub の issue 1 件を Claude Code に実装させ、検査を通ったパッ
 ## 使い方
 
 ホストに要るのは [Nix](https://nixos.org/download/)（flakes を有効にする）と
-[direnv](https://direnv.net/)。Docker は入れなくてよい。docker と colima と jq は
+[direnv](https://direnv.net/)。Docker は入れなくてよい。docker、colima、Go は
 `flake.nix` が揃え、版は `flake.lock` で固定する
 （[ADR 0004](docs/adr/0004-docker-from-flake.md)）。
 
@@ -70,5 +70,8 @@ issue が閉じていれば PR は作らない。工程ごとの権限は
 
 ## テスト
 
+本体は Go で、`cmd/mobro` にある。`bin/mobro` は、それをビルドして実行する。
+
+`go test ./...` は `.env` の読み方と画面に出す文の作り方を確かめる。
 `tests/run.sh` は docker を代役に差し替え、秘密を渡す工程と制限の掛け方、
 パッチの受け渡しを確かめる。本物の Docker と Claude は使わない。

@@ -6,7 +6,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/app" "$T/bin"
-cp -R "$ROOT/bin" "$ROOT/stages" "$ROOT/prompts" "$T/app/"
+cp -R "$ROOT/bin" "$ROOT/cmd" "$ROOT/go.mod" "$ROOT/stages" "$ROOT/prompts" "$T/app/"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # 代役: 引数と、-e で名指しされた環境変数だけを、工程ごとに控える。
@@ -66,7 +66,7 @@ secret verify ''
 secret check-issue GH_TOKEN=SECRET-read
 secret publish GH_TOKEN=SECRET-write
 has patch none
-! grep -rqE 'dangerously|bypassPermissions' "$ROOT/bin" "$ROOT/stages" || fail "権限確認を飛ばしている"
+! grep -rqE 'dangerously|bypassPermissions' "$ROOT/bin" "$ROOT/cmd" "$ROOT/stages" || fail "権限確認を飛ばしている"
 echo "ok: 秘密と制限"
 
 sleep 1

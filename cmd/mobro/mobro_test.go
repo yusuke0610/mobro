@@ -1,0 +1,69 @@
+package main
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestParseEnv(t *testing.T) {
+	env, err := parseEnv(strings.Join([]string{
+		"# 説明", "", "PLAIN=abc-_./:=1", "EMPTY=", "EMPTY_WITH_COMMENT= # 空",
+		"SINGLE='make test && $x'", `DOUBLE="make test lint"`, "COMMENT=abc # 説明",
+		"HASH=abc#def", "export EXPORTED=1", "CR=abc\r", "TWICE=1", "TWICE=2",
+	}, "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"PLAIN": "abc-_./:=1", "EMPTY": "", "EMPTY_WITH_COMMENT": "",
+		"SINGLE": "make test && $x", "DOUBLE": "make test lint", "COMMENT": "abc",
+		"HASH": "abc#def", "EXPORTED": "1", "CR": "abc", "TWICE": "2",
+	}
+	for name, value := range want {
+		if env[name] != value {
+			t.Errorf("%s = %q, want %q", name, env[name], value)
+		}
+	}
+	if len(env) != len(want) {
+		t.Errorf("env = %v, want %d 件", env, len(want))
+	}
+}
+
+// シェルなら展開される書き方と、閉じていない引用符は、違う値にせず断る。
+func TestParseEnvRejects(t *testing.T) {
+	for _, line := range []string{
+		"A=SECRET$HOME", `A="SECRET$HOME"`, "A=SECRET`id`", "A=SECRET two", "A= SECRET",
+		"A='SECRET", "A='SECRET'x", "SECRET", "A=SECRET;id",
+	} {
+		_, err := parseEnv(line)
+		if err == nil {
+			t.Errorf("parseEnv(%q) は誤りになるはず", line)
+		} else if strings.Contains(err.Error(), "SECRET") {
+			t.Errorf("parseEnv(%q) の誤りに値が載った: %v", line, err)
+		}
+	}
+}
+
+func TestProgress(t *testing.T) {
+	long := strings.Repeat("あ", 101)
+	cases := map[string][]string{
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"a\n\u001b[2Jb"},{"type":"tool_use","name":"Read","input":{"file_path":"/tree/x.go"}}]}}`: {"    Claude: a [2Jb", "    - Read x.go"},
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"` + long + `"}]}}`:                                                                       {"    Claude: " + strings.Repeat("あ", 100) + "…"},
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"mutate"}},{"type":"thinking"}]}}`:                           {"    - Skill "},
+		`{"type":"assistant","message":{"content":"文字列"}}`:                                                                                                         nil,
+		`{"type":"user","message":{"content":[{"type":"text","text":"x"}]}}`:                                                                                       nil,
+		`JSON ではない`: nil,
+	}
+	for line, want := range cases {
+		if got := progress([]byte(line)); !slices.Equal(got, want) {
+			t.Errorf("progress(%s) = %q, want %q", line, got, want)
+		}
+	}
+}
+
+func TestPlain(t *testing.T) {
+	if got := string(plain([]byte("あ\x1b[2J\tb\r\n\x00\x7f"))); got != "あ[2J\tb\n" {
+		t.Errorf("plain = %q", got)
+	}
+}

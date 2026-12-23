@@ -25,6 +25,8 @@
             colima
             docker-client
             docker-buildx
+            go_1_26
+            # tests/run.sh が使う。
             jq
           ];
 
