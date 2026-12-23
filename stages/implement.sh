@@ -17,6 +17,13 @@ else
 fi
 prompt=${prompt//'{{VERIFY_CMD}}'/$VERIFY_CMD}
 
+# 検査コマンドは対象ごとに違うので、.env で決めたものを許す。Claude Code は && などで
+# 区切った一つずつを許可と照らすので、分けておかないと、一部だけを試したときに断られる。
+allowed=("Bash($VERIFY_CMD)")
+while IFS= read -r part; do
+  [ -z "$part" ] || allowed+=("Bash($part *)")
+done < <(sed -E 's/[[:space:]]*(&&|\|\||[;|])[[:space:]]*/\n/g' <<<"$VERIFY_CMD")
+
 # dontAsk は、許可した道具のほかを確認せずに断る。確認を飛ばすモードではない（ADR 0002）。
 # 利用者設定は読まない。/home/mobro は実行をまたいで残り、前の回が書き換えうるため。
 rc=0
@@ -34,6 +41,7 @@ rc=0
   --setting-sources project \
   --strict-mcp-config \
   --allowedTools "Read,Edit,Write,Glob,Grep,Bash(make *),Bash(git status *),Bash(git diff *),Bash(git log *)" \
+    "${allowed[@]}" \
   --output-format stream-json --verbose \
   | tee /out/events.jsonl || rc=$?
 
