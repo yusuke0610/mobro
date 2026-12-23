@@ -24,6 +24,10 @@ type job struct {
 	nixVolume string
 	homeVol   string
 
+	// 続きの実行のときだけ入る。
+	parent   *job
+	resumeID string
+
 	stageNo, stageCount int
 }
 
@@ -34,6 +38,14 @@ func (j *job) path(elem ...string) string {
 // mount は実行の記録の下の dir を target に見せる。
 func (j *job) mount(dir, target string) []string {
 	return []string{"-v", j.path(dir) + ":" + target}
+}
+
+// parentMount は、続きの実行のときだけ、前の実行の dir を /parent の下に読み取り専用で見せる。
+func (j *job) parentMount(dir string) []string {
+	if j.parent == nil {
+		return nil
+	}
+	return j.parent.mount(dir, "/parent/"+dir+":ro")
 }
 
 // volumes は、対象ごとに次の実行でも使う道具と依存の置き場。
@@ -66,6 +78,9 @@ func (j *job) preflight() stage {
 		if j.container("preflight-claude", j.claude, nil, out, out) != 0 {
 			code = 1
 		}
+		if j.parent != nil && j.container("check-issue", ghToken(j.cfg.readToken), nil, out, out) != 0 {
+			code = 1
+		}
 		if !j.dryRun && j.container("preflight-write", ghToken(j.cfg.writeToken), nil, out, out) != 0 {
 			code = 1
 		}
@@ -82,15 +97,21 @@ func (j *job) fetch() stage {
 func (j *job) setup() stage {
 	return stage{"setup", "道具と依存を準備する（" + j.cfg.setupCmd + "）", func(out io.Writer) int {
 		return j.container("setup", nil, join(
-			[]string{"-e", "SETUP_CMD=" + j.cfg.setupCmd},
+			[]string{"-e", "SETUP_CMD=" + j.cfg.setupCmd}, j.parentMount("patch"),
 			j.mount("input", "/input:ro"), j.mount("tree", "/tree"), j.volumes()), out, out)
 	}, false}
 }
 
 func (j *job) implement() stage {
-	return stage{"implement", "Claude が実装する", func(out io.Writer) int {
+	desc := "Claude が実装する"
+	var resume []string
+	if j.parent != nil {
+		desc = "Claude が続きから直す"
+		resume = join([]string{"-e", "RESUME_ID=" + j.resumeID}, j.parentMount("claude"), j.mount("request", "/request:ro"))
+	}
+	return stage{"implement", desc, func(out io.Writer) int {
 		return j.container("implement", j.claude, join(
-			[]string{"-e", "VERIFY_CMD=" + j.cfg.verifyCmd},
+			[]string{"-e", "VERIFY_CMD=" + j.cfg.verifyCmd}, resume,
 			j.mount("input", "/input:ro"), j.mount("tree", "/tree"), j.mount("claude", "/out"), j.volumes()), out, out)
 	}, false}
 }
@@ -158,6 +179,9 @@ func (j *job) runStage(s stage) error {
 		}
 		if s.name == "publish" {
 			fmt.Fprintf(os.Stderr, "原因を直したら、%s publish %s でここだけやり直せます\n", j.self, j.runID)
+		}
+		if s.name == "verify" {
+			fmt.Fprintf(os.Stderr, "続きから直すなら、%s continue %s '直してほしいこと'\n", j.self, j.runID)
 		}
 		return fmt.Errorf("%s が失敗しました（終了コード %d、%d 秒）。ログ: %s", s.name, code, seconds(), logPath)
 	}

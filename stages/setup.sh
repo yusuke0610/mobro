@@ -4,5 +4,7 @@ set -euo pipefail
 
 git clone --no-hardlinks /input/src /tree
 cd /tree
+# 続きの実行では、前の実行の変更から始める。
+[ ! -e /parent/patch/change.patch ] || git apply /parent/patch/change.patch
 echo "+ $SETUP_CMD"
 bash -euo pipefail -c "$SETUP_CMD"

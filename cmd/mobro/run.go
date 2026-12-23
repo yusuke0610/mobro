@@ -67,9 +67,15 @@ func (a *app) run(args []string) error {
 	}
 	j.report()
 	if j.dryRun {
-		fmt.Printf("dry-run なので push と PR 作成はしていません。%s publish %s で PR にできます\n", j.self, j.runID)
+		j.printNext()
 	}
 	return nil
+}
+
+// printNext は、PR を作らずに終わった実行の次の手を出す。
+func (j *job) printNext() {
+	fmt.Printf("\nまだ PR は作っていません。\n  PR にする:     %s publish %s\n  続きから直す: %s continue %s '直してほしいこと'\n",
+		j.self, j.runID, j.self, j.runID)
 }
 
 // prepare は実行ID を決め、記録の置き場を作る。
@@ -114,22 +120,19 @@ func (j *job) runStages(stages []stage) error {
 }
 
 func (a *app) publish(args []string) error {
-	j := &job{app: a}
-	positional, err := parseArgs(args, 1, map[string]*bool{"--verbose": &j.verbose})
+	verbose := false
+	positional, err := parseArgs(args, 1, map[string]*bool{"--verbose": &verbose})
 	if err != nil {
 		return err
 	}
 	if len(positional) != 1 {
 		return errUsage
 	}
-	j.runID = positional[0]
-	if !runIDPattern.MatchString(j.runID) {
-		return fmt.Errorf("実行ID が正しくありません: %s", j.runID)
+	j, err := a.openRun(positional[0])
+	if err != nil {
+		return err
 	}
-	j.dir = filepath.Join(a.root, "runs", j.runID)
-	if info, err := os.Stat(j.dir); err != nil || !info.IsDir() {
-		return fmt.Errorf("実行の記録がありません: %s", j.dir)
-	}
+	j.verbose = verbose
 	if !j.succeeded("verify") {
 		return fmt.Errorf("検査を通っていない実行です: %s", j.runID)
 	}
