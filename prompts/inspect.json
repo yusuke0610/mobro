@@ -1,0 +1,24 @@
+{
+  "type": "object",
+  "properties": {
+    "tools": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "足す道具。nixpkgs の属性名だけを書く（例: nodejs_22、pnpm、uv、go、cargo、rustc、jdk21、maven、ruby_3_4、php、pkg-config、openssl）。要らなければ空"
+    },
+    "setup": {
+      "type": "string",
+      "description": "依存を入れる bash の命令を 1 行で。説明は書かない。要らなければ空"
+    },
+    "verify": {
+      "type": "string",
+      "description": "検査する bash の命令を 1 行で。複数なら && でつなぐ。説明は書かない。検査が無ければ空"
+    },
+    "notes": {
+      "type": "string",
+      "description": "外した検査とその理由、または検査が無いこと。どちらでもなければ空。利用者と PR を読む人に向けて、専門用語を避けて 1、2 文で。この案を動かして通ったあとに見せるので、動かしていないことや見込みは書かない"
+    }
+  },
+  "required": ["tools", "setup", "verify", "notes"],
+  "additionalProperties": false
+}

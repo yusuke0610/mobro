@@ -18,6 +18,7 @@ bin/mobro run etoki 123 --dry-run   # パッチの検査まで。push も PR 作
 bin/mobro run etoki 123             # PR まで作る
 bin/mobro continue <実行ID> 'ここを直して'   # 前の会話と変更を引き継いで直す
 bin/mobro publish <実行ID>          # 検査を通った実行を PR にするか、続きなら同じ PR に足す
+bin/mobro inspect etoki 'lint は外して'   # 準備と検査の方法を調べ直す。ふだんは要らない
 ```
 
 docker の VM は、止まっていれば `bin/mobro` が起動する。mobro 専用なので、
@@ -39,7 +40,7 @@ VM の大きさは `MOBRO_VM_CPUS`（既定 4）と `MOBRO_VM_MEMORY`（既定 8
 
 ## 工程
 
-`preflight` → `fetch` → `setup` → `implement` → `patch` → `verify` → `publish`
+`preflight` → `fetch` →（初めての対象だけ `inspect`）→ `setup` → `implement` → `patch` → `verify` → `publish`
 
 `preflight` は、Claude の鍵が使えるかと、push と PR 作成の権限があるかを先に
 確かめる。`--dry-run` は push と PR 作成の権限を見ず、`verify` で止まる。`publish` だけが失敗したときと、
@@ -56,8 +57,23 @@ PR にした実行に使うと、PR のブランチの今の状態を取り直�
 
 工程ごとの権限は [ADR 0002](docs/adr/0002-separate-privileges-by-stage.md) にある。
 
-対象リポジトリには `make setup` と `make test lint` があるものとする
-（[ADR 0003](docs/adr/0003-target-contract.md)）。`.env` で変えられる。
+## 対象リポジトリに合わせる
+
+対象に決まった準備は要らない。初めての対象では、`inspect` の工程で Claude がリポジトリを
+読み、足す道具と、準備と検査の命令を決める。変更前のコードで通ったものだけを使い、
+`repos/<owner>/<repo>.json` に残して、次からはそれを使う
+（[ADR 0006](docs/adr/0006-inspect-target.md)）。
+
+| 項目     | 中身                                                      |
+| -------- | --------------------------------------------------------- |
+| `tools`  | コンテナに足す道具。nixpkgs の属性名                      |
+| `setup`  | 準備の命令。空なら何もしない                              |
+| `verify` | 検査の命令。空なら検査なしで進め、画面と PR にそう書く    |
+| `notes`  | 外した検査とその理由。PR にも書く                         |
+| `generated` | 準備と検査が作るもの。対象の `.gitignore` に無くても、変更に入れない |
+
+違っていれば、`mobro inspect <repo> '<要望>'` で調べ直すか、ファイルを書き換える。
+外部のサービスや鍵、Docker、macOS が要る検査は動かせない。
 
 ## 実行の記録
 
@@ -73,6 +89,7 @@ PR にした実行に使うと、PR のブランチの今の状態を取り直�
 | `timings.tsv`        | 工程、終了コード、秒数                 |
 | `patch/change.patch` | 元のコミットとの差                     |
 | `claude/`            | Claude の全イベント、会話、最後のまとめ |
+| `plan.json`、`inspect/` | 使った準備と検査の方法、調べた記録  |
 | `parent`、`request/` | 続きの実行だけ。前の実行ID と依頼      |
 | `pr.json`            | できた PR か、続きを足す先の PR        |
 | `input/`             | 元の clone と issue                    |

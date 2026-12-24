@@ -6,7 +6,7 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/app" "$T/bin"
-cp -R "$ROOT/bin" "$ROOT/cmd" "$ROOT/go.mod" "$ROOT/stages" "$ROOT/prompts" "$T/app/"
+cp -R "$ROOT/bin" "$ROOT/cmd" "$ROOT/go.mod" "$ROOT/flake.lock" "$ROOT/stages" "$ROOT/prompts" "$T/app/"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # 代役: 引数と、-e で名指しされた環境変数だけを、工程ごとに控える。
@@ -15,13 +15,16 @@ cat >"$T/bin/docker" <<'D'
 if [ "$1" = info ] && [ -n "${DOCKER_DOWN:-}" ]; then exit 1; fi
 [ "$1" = run ] || exit 0
 stage=$(basename "${!#}" .sh)
+for a in "$@"; do [ "$a" != TRY=1 ] || stage=try; done # inspect が案を試すとき
 printf '%s\n' "$@" >"$CALLS/$stage.args"
 env | grep -o '^[A-Z_]*=.*SECRET.*' >"$CALLS/$stage.env" || true
 echo "RAW-$stage"
 echo "警告: from-$stage"
 [ "$stage" != publish ] || echo "${PR_URL-https://github.com/someone/thing/pull/34}"
 for a in "$@"; do
-  case $a in
+  case $stage:$a in
+    inspect:*:/out) echo "${PLAN-$DEFAULT_PLAN}" >"${a%:/out}/plan.json" ;;
+    leftovers:*:/out) echo "{\"generated\":[\"node_modules/\"],\"rewritten\":[$REWRITTEN]}" >"${a%:/out}/leftovers.json" ;;
     *:/out) echo '{"type":"result","is_error":false,"permission_denials":[{"tool_name":"Bash","tool_input":{"command":"go test\u001b[2J ./..."}}]}' >"${a%:/out}/events.jsonl" ;;
   esac
 done
@@ -44,13 +47,15 @@ MOBRO_GITHUB_WRITE_TOKEN=SECRET-write
 MOBRO_OWNER=someone
 D
 
-export CALLS=$T/calls
+export CALLS=$T/calls REWRITTEN=''
+export DEFAULT_PLAN='{"tools":["nodejs_22","uv"],"setup":"npm ci","verify":"npm test && npm run lint","notes":"画面の検査は外した"}'
 mobro() { rm -rf "$CALLS"; mkdir "$CALLS"; PATH="$T/bin:$PATH" "$T/app/bin/mobro" "$@"; }
 has() { grep -qxF -- "$2" "$CALLS/$1.args" || fail "$1 に $2 がない"; }
 secret() { [ "$(cat "$CALLS/$1.env")" = "$2" ] || fail "$1 に渡った秘密が違う: $(cat "$CALLS/$1.env")"; }
 
-mobro run thing 12 >/dev/null
-for s in preflight-claude preflight-write fetch setup implement patch verify check-issue publish; do
+saved=$T/app/repos/someone/thing.json
+out=$(mobro run thing 12)
+for s in preflight-claude preflight-write fetch inspect try leftovers setup implement patch verify check-issue publish; do
   has "$s" --cap-drop
   has "$s" ALL
   has "$s" no-new-privileges
@@ -60,6 +65,9 @@ done
 secret preflight-claude ANTHROPIC_API_KEY=SECRET-claude
 secret preflight-write GH_TOKEN=SECRET-write
 secret fetch GH_TOKEN=SECRET-read
+secret inspect ANTHROPIC_API_KEY=SECRET-claude
+secret try ''
+secret leftovers ''
 secret setup ''
 secret implement ANTHROPIC_API_KEY=SECRET-claude
 secret patch ''
@@ -67,8 +75,58 @@ secret verify ''
 secret check-issue GH_TOKEN=SECRET-read
 secret publish GH_TOKEN=SECRET-write
 has patch none
+has leftovers none
 ! grep -rqE 'dangerously|bypassPermissions' "$ROOT/bin" "$ROOT/cmd" "$ROOT/stages" || fail "権限確認を飛ばしている"
 echo "ok: 秘密と制限"
+
+# issue は外から来た文なので、動かす命令を決める工程には見せない。
+[ "$(grep -E ':/(input|src)' "$CALLS/inspect.args" | sed 's/.*:\(.*:.*\)/\1/')" = /src:ro ] || fail "inspect に issue が見える"
+grep -q '/input/src:/src:ro$' "$CALLS/inspect.args" || fail "inspect に対象のコードだけを渡していない"
+rev=$(jq -r .nodes.nixpkgs.locked.rev "$ROOT/flake.lock")
+for s in try setup implement verify; do
+  has "$s" 'SETUP_CMD=npm ci'
+  has "$s" 'VERIFY_CMD=npm test && npm run lint'
+  has "$s" 'TOOLS=nodejs_22 uv'
+  has "$s" "NIXPKGS=github:NixOS/nixpkgs/$rev"
+done
+has publish 'VERIFY_CMD=npm test && npm run lint'
+has publish 'PLAN_NOTES=画面の検査は外した'
+grep -qxF '      検査: npm test && npm run lint' <<<"$out" || fail "決めた検査が画面に出ない"
+jq -e '.verify == "npm test && npm run lint" and .generated == ["node_modules/"]' "$saved" >/dev/null || fail "決めた方法が残らない"
+grep -q '/plan.json:/plan.json:ro$' "$CALLS/patch.args" || fail "命令が作るものが patch に伝わらない"
+sleep 1
+out=$(mobro run thing 12 --dry-run)
+[ ! -e "$CALLS/inspect.args" ] && [ ! -e "$CALLS/try.args" ] || fail "決まっているのに調べ直した"
+grep -qxF '検査: npm test && npm run lint' <<<"$out" || fail "使う検査が画面に出ない"
+before=$(cat "$saved")
+sleep 1
+if FAIL_STAGE=try mobro inspect thing 'lint を外して' >/dev/null 2>&1; then fail "通らない方法を決めた"; fi
+[ "$(cat "$saved")" = "$before" ] || fail "通らなかったのに、前の方法を消した"
+grep -qF 'lint を外して' "$T"/app/runs/*-thing-inspect/inspect/history.md || fail "要望が伝わらない"
+grep -qx RAW-try "$T"/app/runs/*-thing-inspect/inspect/history.md || fail "通らなかった理由が、次の案に伝わらない"
+[ ! -e "$CALLS/setup.args" ] || fail "inspect が実装まで進んだ"
+sleep 1
+PLAN='{"tools":[],"setup":"","verify":"npm test","notes":""}' mobro inspect thing 'lint を外して' >/dev/null
+jq -e '.verify == "npm test"' "$saved" >/dev/null || fail "要望に合わせた方法が残らない"
+sleep 1
+REWRITTEN='"go.sum"' mobro inspect thing >/dev/null
+grep -qF 'go.sum' "$(find "$T/app/runs" -path '*-thing-inspect/inspect/history.md' | sort | tail -n 1)" || fail "書き換えたことが、次の案に伝わらない"
+jq -e '.notes | test("go.sum")' "$saved" >/dev/null || fail "書き換えを避けられないことを残さない"
+for bad in '{"tools":["x ]; y"],"setup":"","verify":"a","notes":""}' '{"tools":[],"setup":"","verify":"a\nb","notes":""}'; do
+  sleep 1
+  if PLAN=$bad mobro inspect thing >/dev/null 2>&1; then fail "使えない方法を受け取った: $bad"; fi
+  [ ! -e "$CALLS/try.args" ] || fail "使えない方法を試した: $bad"
+done
+rm "$saved"
+sleep 1
+out=$(FAIL_STAGE=try mobro run thing 12 --dry-run)
+has verify VERIFY_CMD=
+grep -qF '検査: なし' <<<"$out" || fail "検査が無いことを伝えない"
+[ ! -e "$saved" ] || fail "決まらなかった方法を残した"
+echo 'MOBRO_VERIFY_CMD=true' >>"$T/app/.env"
+if mobro run thing 12 --dry-run >/dev/null 2>&1; then fail "使わなくなった設定を黙って無視した"; fi
+sed -i.bak '/^MOBRO_VERIFY_CMD/d' "$T/app/.env"
+echo "ok: 準備と検査の方法"
 
 sleep 1
 mobro run thing 12 --dry-run >/dev/null
@@ -97,7 +155,7 @@ out=$(mobro run thing 12 --dry-run)
 grep -qF 'Claude: 直す' <<<"$out" || fail "Claude の発言が画面に出ない"
 grep -qxF '    - Edit a.go' <<<"$out" || fail "Claude の使った道具が画面に出ない"
 grep -qxF '    警告: from-fetch' <<<"$out" || fail "警告が画面に出ない"
-! grep -q -e from-setup -e from-verify <<<"$out" || fail "対象のコードの出力を警告として出した"
+! grep -q -e from-inspect -e from-setup -e from-verify <<<"$out" || fail "対象のコードの出力を警告として出した"
 grep -qF -- '- Bash go test' <<<"$out" || fail "断られた操作が画面に出ない"
 grep -qx RAW-setup "$T"/app/runs/*/logs/setup.log || fail "ログがファイルに残っていない"
 sleep 1
@@ -237,6 +295,8 @@ has chat manual
 has chat --strict-mcp-config
 grep -q '「someone」' "$CALLS/chat.args" || fail "チャットに所有者が伝わらない"
 secret chat ''
-jq -e '.permissions | (.ask | index("Bash(bin/mobro publish *)")) and (.allow | any(test("publish")) | not)' \
-  "$ROOT/prompts/chat-settings.json" >/dev/null || fail "確認なしで publish できる"
+for c in publish inspect; do
+  jq -e --arg c "$c" '.permissions | (.ask | index("Bash(bin/mobro \($c) *)")) and (.allow | any(test($c)) | not)' \
+    "$ROOT/prompts/chat-settings.json" >/dev/null || fail "確認なしで $c できる"
+done
 echo "ok: チャット"

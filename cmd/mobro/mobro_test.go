@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -58,6 +60,31 @@ func TestProgress(t *testing.T) {
 	for line, want := range cases {
 		if got := progress([]byte(line)); !slices.Equal(got, want) {
 			t.Errorf("progress(%s) = %q, want %q", line, got, want)
+		}
+	}
+}
+
+func TestReadPlan(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "plan.json")
+	if p, err := readPlan(path); p != nil || err != nil {
+		t.Errorf("無いとき = %v, %v", p, err)
+	}
+	cases := map[string]bool{
+		`{"tools":["nodejs_22","php84Packages.composer","dotnet-sdk_8"],"setup":"a && b","verify":"","notes":"x\ny"}`: true,
+		`{"tools":["a b"]}`:       false,
+		`{"tools":["(x)"]}`:       false,
+		`{"tools":["${x}"]}`:      false,
+		`{"tools":[""]}`:          false,
+		`{"setup":"a\nb"}`:        false,
+		`{"verify":"a\u001b[2J"}`: false,
+		`JSON ではない`:               false,
+	}
+	for text, ok := range cases {
+		if err := os.WriteFile(path, []byte(text), 0o666); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readPlan(path); (err == nil) != ok {
+			t.Errorf("readPlan(%s) = %v", text, err)
 		}
 	}
 }

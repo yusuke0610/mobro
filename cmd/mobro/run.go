@@ -49,16 +49,23 @@ func (a *app) run(args []string) error {
 	if !j.dryRun && j.cfg.writeToken == "" {
 		return errors.New(".env に MOBRO_GITHUB_WRITE_TOKEN が必要です（--dry-run なら不要）")
 	}
+	if j.plan, err = readPlan(a.planPath(j.repo)); err != nil {
+		return err
+	}
 	if err := a.requireImage(os.Stdout); err != nil {
 		return err
 	}
-	if err := j.prepare(); err != nil {
+	if err := j.prepare(j.issue); err != nil {
 		return err
 	}
 
 	fmt.Printf("%s の issue #%s を実装します\n", j.repo, j.issue)
-	fmt.Printf("ログ: %s\n\n", j.path("logs"))
-	stages := []stage{j.preflight(), j.fetch(), j.setup(), j.implement(), j.patch(), j.verify()}
+	j.printStart()
+	stages := []stage{j.preflight(), j.fetch()}
+	if j.plan == nil {
+		stages = append(stages, j.inspect("", true))
+	}
+	stages = append(stages, j.setup(), j.implement(), j.patch(), j.verify())
 	if !j.dryRun {
 		stages = append(stages, j.publishStage())
 	}
@@ -92,10 +99,18 @@ func (j *job) printNext() {
 		state, next, j.self, j.runID, j.self, j.runID)
 }
 
+// printStart は、これからすることの前提を出す。方法が決まっていなければ、inspect のあとに出る。
+func (j *job) printStart() {
+	if j.plan != nil {
+		j.plan.print("")
+	}
+	fmt.Printf("ログ: %s\n\n", j.path("logs"))
+}
+
 // prepare は実行ID を決め、記録の置き場を作る。
-func (j *job) prepare() error {
+func (j *job) prepare(label string) error {
 	_, name, _ := strings.Cut(j.repo, "/")
-	j.runID = time.Now().Format("20060102-150405") + "-" + unsafeInRunID.ReplaceAllString(name, "-") + "-" + j.issue
+	j.runID = time.Now().Format("20060102-150405") + "-" + unsafeInRunID.ReplaceAllString(name, "-") + "-" + label
 	j.dir = filepath.Join(j.root, "runs", j.runID)
 	key := strings.ReplaceAll(j.repo, "/", "-") + "-" + j.uid
 	j.nixVolume, j.homeVol = "mobro-nix-"+key, "mobro-home-"+key
@@ -106,21 +121,30 @@ func (j *job) prepare() error {
 	if err := os.Mkdir(j.dir, 0o777); err != nil {
 		return err
 	}
-	for _, dir := range []string{"input", "tree", "claude", "patch", "check", "logs"} {
-		if err := os.Mkdir(j.path(dir), 0o777); err != nil {
+	for _, dir := range []string{"input", "inspect", "tree", "claude", "patch", "check", "logs"} {
+		if err := j.mkdir(dir); err != nil {
 			return err
 		}
-		if os.Getuid() == 0 && dir != "logs" {
-			uid, err := strconv.Atoi(j.uid)
-			if err != nil {
-				return err
-			}
-			if err := os.Chown(j.path(dir), uid, -1); err != nil {
-				return err
-			}
-		}
 	}
-	return nil
+	if j.plan == nil {
+		return nil
+	}
+	return writeJSON(j.path("plan.json"), j.plan)
+}
+
+// mkdir は、コンテナの中の利用者が書ける置き場を作る。
+func (j *job) mkdir(dir string) error {
+	if err := os.Mkdir(j.path(dir), 0o777); err != nil {
+		return err
+	}
+	if os.Getuid() != 0 {
+		return nil
+	}
+	uid, err := strconv.Atoi(j.uid)
+	if err != nil {
+		return err
+	}
+	return os.Chown(j.path(dir), uid, -1)
 }
 
 func (j *job) runStages(stages []stage) error {
@@ -170,6 +194,9 @@ func (a *app) publish(args []string) error {
 		return err
 	}
 	if j.pr, err = j.readPR(); err != nil {
+		return err
+	}
+	if j.plan, err = readPlan(j.path("plan.json")); err != nil {
 		return err
 	}
 	if err := a.requireImage(os.Stdout); err != nil {
@@ -228,6 +255,9 @@ func (j *job) report() {
 	section("Claude のまとめ", j.path("claude", "summary.md"))
 	section("変わったファイル", j.path("patch", "change.stat"))
 	fmt.Printf("\nパッチ: %s\n", j.path("patch", "change.patch"))
+	if j.plan != nil && j.plan.Verify == "" {
+		fmt.Println("検査: なし。動くことは確かめていません")
+	}
 	if denied := deniedTools(j.path("claude", "events.jsonl")); len(denied) > 0 {
 		fmt.Printf("\n--- Claude が許可されず断られた操作（許可は stages/implement.sh で決める）\n%s\n\n", strings.Join(denied, "\n"))
 	}

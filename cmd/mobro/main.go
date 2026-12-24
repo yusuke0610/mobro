@@ -2,10 +2,12 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -18,6 +20,8 @@ const usage = `使い方:
       --dry-run  パッチの検査まで行い、push も PR 作成もしない
       --verbose  工程のログを省かずに画面にも出す
   bin/mobro issues [<owner>/]<repo> [<issue番号>]    open な issue の一覧か、1 件の本文を出す
+  bin/mobro inspect [<owner>/]<repo> ['<要望>'] [--verbose]
+      準備と検査の方法を調べ直す。初めての対象では run が自動で調べるので、要らない
   bin/mobro continue <実行ID> '<直してほしいこと>' [--verbose]
       前の実行の会話と変更を引き継いで直す。PR にした実行なら、PR の今の状態から
       直す。push も PR 作成もしない
@@ -36,6 +40,8 @@ type app struct {
 	self  string // 案内に出す、呼ばれたときの名前
 	image string
 	uid   string // コンテナの中で使う uid
+	// 対象に足す道具の取り寄せ先。版は flake.lock に合わせる。
+	nixpkgs string
 }
 
 func newApp() (*app, error) {
@@ -56,7 +62,28 @@ func newApp() (*app, error) {
 		uid = 1000
 	}
 	a.uid = strconv.Itoa(uid)
-	return a, nil
+	var err error
+	a.nixpkgs, err = lockedNixpkgs(filepath.Join(root, "flake.lock"))
+	return a, err
+}
+
+func lockedNixpkgs(path string) (string, error) {
+	var lock struct {
+		Nodes struct {
+			Nixpkgs struct {
+				Locked struct{ Owner, Repo, Rev string }
+			}
+		}
+	}
+	b, err := os.ReadFile(path)
+	if err == nil {
+		err = json.Unmarshal(b, &lock)
+	}
+	l := lock.Nodes.Nixpkgs.Locked
+	if err != nil || l.Rev == "" {
+		return "", fmt.Errorf("nixpkgs の版が読めません: %s", path)
+	}
+	return "github:" + l.Owner + "/" + l.Repo + "/" + l.Rev, nil
 }
 
 func main() {
@@ -105,6 +132,8 @@ func dispatch(args []string) error {
 		return a.publish(rest)
 	case "issues":
 		return a.issues(rest)
+	case "inspect":
+		return a.inspectRepo(rest)
 	case "-h", "--help", "help":
 		fmt.Print(usage)
 		return nil

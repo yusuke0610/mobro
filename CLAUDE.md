@@ -1,0 +1,24 @@
+# mobro の開発
+
+GitHub の issue 1 件を PR にする道具。使い方と工程は README.md、決めたことと理由は docs/adr/ にある。
+
+## 検査
+
+```sh
+go vet ./... && go test ./... && tests/run.sh && shellcheck bin/mobro stages/*.sh tests/run.sh
+```
+
+要る道具は go（1.26）、jq、shellcheck だけ。本物の Docker と Claude は使わない。
+flake.nix の devShell は colima と docker まで取り寄せて重いので、検査だけなら入らなくてよい。
+
+## 守ること
+
+- 工程ごとの秘密と権限は ADR 0002 の表に従う。変えるなら、表と tests/run.sh も直す。
+- GitHub のトークンを持つ工程では、対象のコードを動かさない。
+- 鍵の値を、画面、ログ、コマンドの引数に出さない。`.env` の誤りを伝える文にも載せない。
+- 外から来た文（issue、対象のコード、Claude の出力）は、制御文字を落としてから画面に出す。
+- 本体は Go の標準ライブラリだけで書く。コンテナの中の工程は bash で書く。
+- `bin/mobro` と `tests/run.sh` は macOS の bash 3.2 でも動かす。変数のすぐ後ろに全角文字が続くときは `${name}` と書く。
+- 画面の文、コメント、文書は日本語で書く。使う人はコードを読まないので、画面の文は短く、普通の言葉にする。
+- 命令や工程を変えたら、README.md、prompts/chat.md、prompts/chat-settings.json も合わせる。
+- 振る舞いを変えたら tests/run.sh か cmd/mobro のテストを足す。方針を変えたら ADR を足す。

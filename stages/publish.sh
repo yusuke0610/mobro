@@ -29,7 +29,13 @@ git -c credential.helper= \
   [ -n "${PR_NUMBER:-}" ] || printf 'Closes #%s\n\n' "$ISSUE"
   # Claude も同じ行を書くことがあるので、重ねない。
   sed "/^Closes #$ISSUE\$/d" /claude/summary.md | sed '/./,$!d'
-  printf '\n\n---\nmobro が作成しました（実行ID: %s）\n' "$RUN_ID"
+  printf '\n\n---\n'
+  # 検査が無いことや、外した検査があることを、PR を読む人に隠さない。
+  if [ -n "${VERIFY_CMD+x}" ]; then
+    checks=${VERIFY_CMD:+"\`\` $VERIFY_CMD \`\`"}
+    printf '検査: %s%s\n\n' "${checks:-**なし。動くことは確かめていません**}" "${PLAN_NOTES:+（$PLAN_NOTES）}"
+  fi
+  printf 'mobro が作成しました（実行ID: %s）\n' "$RUN_ID"
 } >/tmp/body.md
 
 # PR の説明は人が直していることがあるので書き換えず、直した内容をコメントで伝える。

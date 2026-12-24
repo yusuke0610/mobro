@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Claude に実装させる。渡す秘密は Claude の鍵だけで、GitHub のトークンは渡さない。
 set -euo pipefail
+# shellcheck source=stages/target.sh
+. /mobro/stages/target.sh
 
 cd /tree
 # /tree で動かした会話を Claude Code が置く場所。
@@ -15,14 +17,24 @@ if [ -n "${RESUME_ID:-}" ]; then
 else
   prompt=$(cat /mobro/prompts/implement.md)
 fi
-prompt=${prompt//'{{VERIFY_CMD}}'/$VERIFY_CMD}
 
-# 検査コマンドは対象ごとに違うので、.env で決めたものを許す。Claude Code は && などで
-# 区切った一つずつを許可と照らすので、分けておかないと、一部だけを試したときに断られる。
-allowed=("Bash($VERIFY_CMD)")
-while IFS= read -r part; do
-  [ -z "$part" ] || allowed+=("Bash($part *)")
-done < <(sed -E 's/[[:space:]]*(&&|\|\||[;|])[[:space:]]*/\n/g' <<<"$VERIFY_CMD")
+# 検査の命令は対象ごとに違うので、決めたものを許す。Claude Code は && などで区切った
+# 一つずつを許可と照らすので、分けておかないと、一部だけを試したときに断られる。
+# 最後の引数が場所（./... や tests/）なら外す。範囲を絞って試せるようにするため。
+allowed=()
+if [ -n "$VERIFY_CMD" ]; then
+  verify="終える前に \`$VERIFY_CMD\` を実行し、失敗したら直す。関係する部分だけを先に確かめてもよい。"
+  allowed+=("Bash($VERIFY_CMD)")
+  while IFS= read -r part; do
+    # 命令の中に * があると、後ろの「 *」は引数なしの形に合わないので、両方を許す。
+    [ -z "$part" ] || allowed+=("Bash($part)" "Bash($part *)")
+  done < <(sed -E 's/[[:space:]]*(&&|\|\||[;|])[[:space:]]*/\n/g' <<<"$VERIFY_CMD" \
+    | sed -E 's#([[:space:]]+(\.[^[:space:]]*|/[^[:space:]]*|[^[:space:]]*/))+$##')
+else
+  verify="このリポジトリには、動かせる検査が無い。変更を読み返して確かめ、動かして確かめていないことをまとめに書く。"
+fi
+# 引用符で囲まないと、命令の中の & が {{VERIFY}} に化ける。
+prompt=${prompt//'{{VERIFY}}'/"$verify"}
 
 # dontAsk は、許可した道具のほかを確認せずに断る。確認を飛ばすモードではない（ADR 0002）。
 # 利用者設定は読まない。/home/mobro は実行をまたいで残り、前の回が書き換えうるため。
