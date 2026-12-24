@@ -19,6 +19,7 @@ printf '%s\n' "$@" >"$CALLS/$stage.args"
 env | grep -o '^[A-Z_]*=.*SECRET.*' >"$CALLS/$stage.env" || true
 echo "RAW-$stage"
 echo "警告: from-$stage"
+[ "$stage" != publish ] || echo "${PR_URL-https://github.com/someone/thing/pull/34}"
 for a in "$@"; do
   case $a in
     *:/out) echo '{"type":"result","is_error":false,"permission_denials":[{"tool_name":"Bash","tool_input":{"command":"go test\u001b[2J ./..."}}]}' >"${a%:/out}/events.jsonl" ;;
@@ -164,9 +165,50 @@ secret implement ANTHROPIC_API_KEY=SECRET-claude
 secret setup ''
 secret check-issue GH_TOKEN=SECRET-read
 [ ! -e "$CALLS/fetch.args" ] && [ ! -e "$CALLS/publish.args" ] && [ ! -e "$CALLS/preflight-write.args" ] || fail "続きが fetch か書き込みをした"
-mobro publish "$child" >/dev/null
-if mobro continue "$child" 直して >/dev/null 2>&1; then fail "PR にした実行を続けた"; fi
+! grep -q '^PR_' "$CALLS/implement.args" || fail "PR の無い続きに PR を伝えた"
 echo "ok: 続きから直す"
+
+mobro publish "$child" >/dev/null
+! grep -q '^PR_' "$CALLS/publish.args" || fail "新しい PR なのに、足す先を伝えた"
+branch=mobro/issue-12-$child
+keep_session() { # 本物の Claude が残す記録の代わり
+  echo "$ISSUE_JSON" >"$T/app/runs/$1/input/issue.json"
+  echo '{"type":"result","session_id":"'$sid'"}' >>"$T/app/runs/$1/claude/events.jsonl"
+  echo '{}' >"$T/app/runs/$1/claude/session.jsonl"
+}
+run_id() { sed -n 's|^ログ: .*/runs/\(.*\)/logs$|\1|p' <<<"$1"; }
+keep_session "$child"
+sleep 1
+fix=$(run_id "$(mobro continue "$child" 直して)")
+[ -n "$fix" ] || fail "PR にした実行を続けられない"
+for s in check-issue fetch implement; do
+  has "$s" PR_NUMBER=34
+  has "$s" "PR_BRANCH=$branch"
+done
+secret fetch GH_TOKEN=SECRET-read
+! grep -q /parent/patch "$CALLS/setup.args" || fail "PR に入っている変更を、もう一度当てようとした"
+[ ! -e "$CALLS/publish.args" ] && [ ! -e "$CALLS/preflight-write.args" ] || fail "PR の続きが書き込みをした"
+keep_session "$fix"
+sleep 1
+fix2=$(run_id "$(mobro continue "$fix" 直して)")
+[ ! -e "$CALLS/fetch.args" ] || fail "PR に足す前の続きが、変更を捨てて取り直した"
+has setup "$(cd "$T/app" && pwd -P)/runs/$fix/patch:/parent/patch:ro"
+echo "$ISSUE_JSON" >"$T/app/runs/$fix2/input/issue.json"
+out=$(mobro publish "$fix2")
+grep -qF 'PR #34' <<<"$out" || fail "足す先の PR が画面に出ない"
+has check-issue PR_NUMBER=34
+has publish "PR_BRANCH=$branch"
+secret publish GH_TOKEN=SECRET-write
+if mobro publish "$fix2" >/dev/null 2>&1; then fail "同じ修正を 2 回足した"; fi
+keep_session "$fix2"
+sleep 1
+mobro continue "$fix2" 直して >/dev/null
+has fetch "PR_BRANCH=$branch"
+echo '{"number":34,"branch":"main"}' >"$T/app/runs/$fix2/pr.json"
+if mobro continue "$fix2" 直して >/dev/null 2>&1; then fail "mobro のものでないブランチを足す先にした"; fi
+rm "$T/app/runs/$fix2/pr.json"
+if mobro continue "$fix2" 直して >/dev/null 2>&1; then fail "PR の分からない実行を続けた"; fi
+echo "ok: PR の続きから直す"
 
 echo 'MOBRO_OWNER=github_pat_SECRET' >>"$T/app/.env"
 if out=$(mobro run thing 12 2>&1); then fail "MOBRO_OWNER の誤りを見逃した"; fi

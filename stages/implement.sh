@@ -11,7 +11,7 @@ if [ -n "${RESUME_ID:-}" ]; then
   mkdir -p "$sessions"
   cp /parent/claude/session.jsonl "$sessions/$RESUME_ID.jsonl"
   resume=(--resume "$RESUME_ID" --fork-session)
-  prompt=$(cat /mobro/prompts/continue.md)
+  prompt=$(cat "/mobro/prompts/continue${PR_NUMBER:+-pr}.md")
 else
   prompt=$(cat /mobro/prompts/implement.md)
 fi

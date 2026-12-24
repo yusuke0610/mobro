@@ -14,6 +14,9 @@ git -c credential.helper= \
   exit 1
 } >&2
 
+# PR の続きは、PR の今の状態から始める。
+[ -z "${PR_BRANCH:-}" ] || git -C /input/src switch --quiet "$PR_BRANCH"
+
 get_open_issue /input/issue.json
 jq -r '"# " + .title + "\n\n" + (.body // "")' /input/issue.json >/input/issue.md
 

@@ -17,7 +17,7 @@ bin/mobro build
 bin/mobro run etoki 123 --dry-run   # パッチの検査まで。push も PR 作成もしない
 bin/mobro run etoki 123             # PR まで作る
 bin/mobro continue <実行ID> 'ここを直して'   # 前の会話と変更を引き継いで直す
-bin/mobro publish <実行ID>          # 検査を通った実行を PR にする。Claude は動かさない
+bin/mobro publish <実行ID>          # 検査を通った実行を PR にするか、続きなら同じ PR に足す
 ```
 
 docker の VM は、止まっていれば `bin/mobro` が起動する。mobro 専用なので、
@@ -47,8 +47,14 @@ VM の大きさは `MOBRO_VM_CPUS`（既定 4）と `MOBRO_VM_MEMORY`（既定 8
 issue が閉じていれば PR は作らない。
 
 `mobro continue` は、前の実行のパッチを当てたところから、Claude の会話の続きとして
-直す。前の実行は変えず、新しい実行として残す。もう PR にした実行は続けられない。工程ごとの権限は
-[ADR 0002](docs/adr/0002-separate-privileges-by-stage.md) にある。
+直す。前の実行は変えず、新しい実行として残す。
+
+PR にした実行に使うと、PR のブランチの今の状態を取り直して、そこから直す。GitHub で
+足された変更も残る。`mobro publish` は、同じ PR にコミットを足し、直した内容を PR に
+コメントする。上書きの push はせず、PR の説明も書き換えない。直している間に PR が
+進んでいたら足さずに止まる。マージ済みか閉じた PR は直せない。
+
+工程ごとの権限は [ADR 0002](docs/adr/0002-separate-privileges-by-stage.md) にある。
 
 対象リポジトリには `make setup` と `make test lint` があるものとする
 （[ADR 0003](docs/adr/0003-target-contract.md)）。`.env` で変えられる。
@@ -68,6 +74,7 @@ issue が閉じていれば PR は作らない。
 | `patch/change.patch` | 元のコミットとの差                     |
 | `claude/`            | Claude の全イベント、会話、最後のまとめ |
 | `parent`、`request/` | 続きの実行だけ。前の実行ID と依頼      |
+| `pr.json`            | できた PR か、続きを足す先の PR        |
 | `input/`             | 元の clone と issue                    |
 | `tree/`、`check/`    | 実装した作業ツリー、検査した作業ツリー |
 
