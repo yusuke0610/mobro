@@ -35,14 +35,6 @@ func (j *job) readPR() (*pullRequest, error) {
 	return &pr, nil
 }
 
-func (j *job) writePR(pr *pullRequest) error {
-	b, err := json.Marshal(pr)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(j.path("pr.json"), append(b, '\n'), 0o666)
-}
-
 // recordPR は、作った PR を、あとで続きから直せるように残す。続きの実行では、もう残してある。
 func (j *job) recordPR() error {
 	if j.pr != nil {
@@ -52,7 +44,7 @@ func (j *job) recordPR() error {
 	if err != nil {
 		return fmt.Errorf("PR は作りましたが、番号を読み取れず、続きから直せません: %s", j.path("logs", "publish.log"))
 	}
-	return j.writePR(&pullRequest{Number: number, Branch: "mobro/issue-" + j.issue + "-" + j.runID})
+	return writeJSON(j.path("pr.json"), &pullRequest{Number: number, Branch: "mobro/issue-" + j.issue + "-" + j.runID})
 }
 
 // prURL は publish の最後の行を返す。そこに PR の URL が出る。

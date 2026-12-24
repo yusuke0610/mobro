@@ -26,7 +26,6 @@ type config struct {
 	oauthToken, apiKey    string
 	readToken, writeToken string
 	owner                 string
-	setupCmd, verifyCmd   string
 }
 
 func loadConfig(root string) (*config, error) {
@@ -44,14 +43,11 @@ func loadConfig(root string) (*config, error) {
 	cfg := &config{
 		oauthToken: env["CLAUDE_CODE_OAUTH_TOKEN"], apiKey: env["ANTHROPIC_API_KEY"],
 		readToken: env["MOBRO_GITHUB_READ_TOKEN"], writeToken: env["MOBRO_GITHUB_WRITE_TOKEN"],
-		owner:    env["MOBRO_OWNER"],
-		setupCmd: env["MOBRO_SETUP_CMD"], verifyCmd: env["MOBRO_VERIFY_CMD"],
+		owner: env["MOBRO_OWNER"],
 	}
-	if cfg.setupCmd == "" {
-		cfg.setupCmd = "make setup"
-	}
-	if cfg.verifyCmd == "" {
-		cfg.verifyCmd = "make test lint"
+	// 黙って無視すると、違う検査で通ったことになる。
+	if env["MOBRO_SETUP_CMD"]+env["MOBRO_VERIFY_CMD"] != "" {
+		return nil, errors.New(".env の MOBRO_SETUP_CMD と MOBRO_VERIFY_CMD は使わなくなりました。消してください。準備と検査の方法は、対象ごとに調べて repos/ に残します")
 	}
 	return cfg, nil
 }

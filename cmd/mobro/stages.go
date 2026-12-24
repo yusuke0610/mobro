@@ -14,6 +14,7 @@ import (
 type job struct {
 	*app
 	cfg       *config
+	plan      *plan
 	claude    *secret
 	repo      string
 	issue     string
@@ -103,9 +104,8 @@ func (j *job) setup() stage {
 	if !j.fromPR {
 		previous = j.parentMount("patch")
 	}
-	return stage{"setup", "道具と依存を準備する（" + j.cfg.setupCmd + "）", func(out io.Writer) int {
-		return j.container("setup", nil, join(
-			[]string{"-e", "SETUP_CMD=" + j.cfg.setupCmd}, previous,
+	return stage{"setup", "道具と依存を準備する", func(out io.Writer) int {
+		return j.container("setup", nil, join(j.planEnv(), previous,
 			j.mount("input", "/input:ro"), j.mount("tree", "/tree"), j.volumes()), out, out)
 	}, false}
 }
@@ -119,7 +119,7 @@ func (j *job) implement() stage {
 	}
 	return stage{"implement", desc, func(out io.Writer) int {
 		return j.container("implement", j.claude, join(
-			[]string{"-e", "VERIFY_CMD=" + j.cfg.verifyCmd}, resume,
+			j.planEnv(), resume,
 			j.mount("input", "/input:ro"), j.mount("tree", "/tree"), j.mount("claude", "/out"), j.volumes()), out, out)
 	}, false}
 }
@@ -127,15 +127,14 @@ func (j *job) implement() stage {
 func (j *job) patch() stage {
 	return stage{"patch", "変更をパッチにする", func(out io.Writer) int {
 		return j.container("patch", nil, join(
-			[]string{"--network", "none"},
+			[]string{"--network", "none"}, j.mount("plan.json", "/plan.json:ro"),
 			j.mount("input", "/input:ro"), j.mount("tree", "/tree:ro"), j.mount("patch", "/patch")), out, out)
 	}, true}
 }
 
 func (j *job) verify() stage {
-	return stage{"verify", "パッチだけを当てて検査する（" + j.cfg.verifyCmd + "）", func(out io.Writer) int {
-		return j.container("verify", nil, join(
-			[]string{"-e", "SETUP_CMD=" + j.cfg.setupCmd, "-e", "VERIFY_CMD=" + j.cfg.verifyCmd},
+	return stage{"verify", "パッチだけを当てて検査する", func(out io.Writer) int {
+		return j.container("verify", nil, join(j.planEnv(),
 			j.mount("input", "/input:ro"), j.mount("patch", "/patch:ro"), j.mount("check", "/check"), j.volumes()), out, out)
 	}, false}
 }
@@ -149,7 +148,11 @@ func (j *job) publishStage() stage {
 		if code := j.container("check-issue", ghToken(j.cfg.readToken), nil, out, out); code != 0 {
 			return code
 		}
-		return j.container("publish", ghToken(j.cfg.writeToken), join(
+		var checks []string
+		if j.plan != nil { // 前の版の実行には無い
+			checks = j.planEnv()
+		}
+		return j.container("publish", ghToken(j.cfg.writeToken), join(checks,
 			j.mount("input", "/input:ro"), j.mount("patch", "/patch:ro"), j.mount("claude", "/claude:ro")), out, out)
 	}, false}
 }
@@ -172,7 +175,7 @@ func (j *job) runStage(s stage) error {
 	switch {
 	case j.verbose:
 		code = s.run(io.MultiWriter(log, os.Stdout))
-	case s.name == "implement":
+	case s.name == "implement" || s.name == "inspect":
 		progress := &lineWriter{line: printProgress}
 		code = s.run(io.MultiWriter(log, progress))
 		progress.flush()
@@ -187,10 +190,13 @@ func (j *job) runStage(s stage) error {
 
 	if code != 0 {
 		if !j.verbose {
-			fmt.Fprintf(os.Stderr, "--- ログの最後\n%s---\n", logTail(logPath))
+			fmt.Fprintf(os.Stderr, "--- ログの最後\n%s---\n", logTail(logPath, 20))
 		}
 		if s.name == "publish" {
 			fmt.Fprintf(os.Stderr, "原因を直したら、%s publish %s でここだけやり直せます\n", j.self, j.runID)
+		}
+		if s.name == "setup" {
+			fmt.Fprintf(os.Stderr, "準備の方法が合っていないなら、%s inspect %s で調べ直せます\n", j.self, j.repo)
 		}
 		if s.name == "verify" {
 			fmt.Fprintf(os.Stderr, "続きから直すなら、%s continue %s '直してほしいこと'\n", j.self, j.runID)
@@ -202,6 +208,10 @@ func (j *job) runStage(s stage) error {
 	}
 	if s.trusted && !j.verbose {
 		printWarnings(logPath)
+	}
+	if s.name == "inspect" {
+		fmt.Println("    決めた方法:")
+		j.plan.print("      ")
 	}
 	fmt.Printf("    完了（%d 秒）\n", seconds())
 	return nil
@@ -242,15 +252,15 @@ func startTicker() (stop func()) {
 	return func() { close(done); <-finished }
 }
 
-// logTail はログの最後の 20 行を、1 行 300 字までで返す。
-func logTail(path string) string {
+// logTail はログの最後の n 行を、1 行 300 字までで返す。
+func logTail(path string, n int) string {
 	b, err := os.ReadFile(path)
 	if err != nil || len(b) == 0 {
 		return ""
 	}
 	lines := strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
 	var out strings.Builder
-	for _, line := range lines[max(0, len(lines)-20):] {
+	for _, line := range lines[max(0, len(lines)-n):] {
 		out.Write(plain([]byte(truncate(line, 300, ""))))
 		out.WriteByte('\n')
 	}

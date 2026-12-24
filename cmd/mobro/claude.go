@@ -53,6 +53,9 @@ func progress(line []byte) []string {
 		case "text":
 			out = append(out, "    Claude: "+oneLine(c.Text))
 		case "tool_use":
+			if c.Name == "StructuredOutput" { // inspect が答えを返すだけのもの
+				continue
+			}
 			detail := strings.ReplaceAll(firstInput(c.Input, "command", "file_path", "pattern"), "/tree/", "")
 			out = append(out, "    - "+oneLine(c.Name+" "+detail))
 		}
@@ -93,8 +96,13 @@ func firstInput(input map[string]any, names ...string) string {
 	return ""
 }
 
-// oneLine は 1 行に縮める。中身は信用できないので、端末を操作する制御文字は空白にする。
+// oneLine は、短い 1 行に縮める。
 func oneLine(s string) string {
+	return truncate(flat(s), 100, "…")
+}
+
+// flat は 1 行にする。中身は信用できないので、端末を操作する制御文字は空白にする。
+func flat(s string) string {
 	var out strings.Builder
 	inControl := false
 	for _, r := range s {
@@ -108,7 +116,7 @@ func oneLine(s string) string {
 		inControl = false
 		out.WriteRune(r)
 	}
-	return truncate(out.String(), 100, "…")
+	return out.String()
 }
 
 func truncate(s string, limit int, suffix string) string {

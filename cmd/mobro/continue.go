@@ -63,10 +63,18 @@ func (a *app) continueRun(args []string) error {
 	}
 	j.repo, j.issue = parent.repo, parent.issue
 	j.parent, j.resumeID = parent, session
+	if j.plan, err = readPlan(a.planPath(j.repo)); err != nil {
+		return err
+	}
+	if j.plan == nil { // 前の実行で決まらなかったなら、また試さずに同じ方法で進める
+		if j.plan, err = readPlan(parent.path("plan.json")); err != nil {
+			return err
+		}
+	}
 	if err := a.requireImage(os.Stdout); err != nil {
 		return err
 	}
-	if err := j.prepare(); err != nil {
+	if err := j.prepare(j.issue); err != nil {
 		return err
 	}
 	if err := j.inherit(request); err != nil {
@@ -74,10 +82,13 @@ func (a *app) continueRun(args []string) error {
 	}
 
 	fmt.Printf("%s の issue #%s を、%s の続きから直します\n", j.repo, j.issue, parent.runID)
-	fmt.Printf("ログ: %s\n\n", j.path("logs"))
+	j.printStart()
 	stages := []stage{j.preflight()}
 	if j.fromPR {
 		stages = append(stages, j.fetch())
+	}
+	if j.plan == nil {
+		stages = append(stages, j.inspect("", true))
 	}
 	stages = append(stages, j.setup(), j.implement(), j.patch(), j.verify())
 	if err := j.runStages(stages); err != nil {
@@ -98,7 +109,7 @@ func (j *job) inherit(request string) error {
 		}
 	}
 	if j.pr != nil {
-		if err := j.writePR(j.pr); err != nil {
+		if err := writeJSON(j.path("pr.json"), j.pr); err != nil {
 			return err
 		}
 	}

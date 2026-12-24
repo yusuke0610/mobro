@@ -6,7 +6,14 @@ set -euo pipefail
 git clone --quiet --no-checkout /input/src /tmp/base
 g() { git --git-dir=/tmp/base/.git --work-tree=/tree "$@"; }
 cd /tree
-g add -A
+# 準備と検査が作るもの（node_modules など）は、対象の .gitignore に無くても入れない。
+# あとから対象が管理し始めたものは、外すと変更を取りこぼすので外さない。
+{
+  printf '.\0'
+  jq -rj '(.generated // [])[] | . + "\u0000"' /plan.json | while IFS= read -r -d '' path; do
+    [ -n "$(g ls-tree -r --name-only HEAD -- "$path")" ] || printf ':(exclude,literal)%s\0' "$path"
+  done
+} | g add -A --pathspec-from-file=- --pathspec-file-nul
 g diff --cached --binary --full-index --no-ext-diff --no-textconv HEAD >/patch/change.patch
 [ -s /patch/change.patch ] || { echo "変更がありません" >&2; exit 1; }
 g diff --cached --no-ext-diff --no-textconv --stat HEAD | tee /patch/change.stat

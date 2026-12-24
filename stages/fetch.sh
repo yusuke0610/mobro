@@ -16,10 +16,11 @@ git -c credential.helper= \
 
 # PR の続きは、PR の今の状態から始める。
 [ -z "${PR_BRANCH:-}" ] || git -C /input/src switch --quiet "$PR_BRANCH"
-
-get_open_issue /input/issue.json
-jq -r '"# " + .title + "\n\n" + (.body // "")' /input/issue.json >/input/issue.md
-
 echo "base: $(git -C /input/src rev-parse HEAD)"
 warn_expiry MOBRO_GITHUB_READ_TOKEN
+
+# mobro inspect は issue を使わない。
+[ -n "$ISSUE" ] || exit 0
+get_open_issue /input/issue.json
+jq -r '"# " + .title + "\n\n" + (.body // "")' /input/issue.json >/input/issue.md
 echo "issue: $(jq -r .title /input/issue.json)"
