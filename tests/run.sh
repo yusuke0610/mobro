@@ -8,7 +8,6 @@ trap 'rm -rf "$T"' EXIT
 mkdir -p "$T/app" "$T/bin"
 cp -R "$ROOT/bin" "$ROOT/cmd" "$ROOT/go.mod" "$ROOT/flake.lock" "$ROOT/stages" "$ROOT/prompts" "$T/app/"
 fail() { echo "FAIL: $*" >&2; exit 1; }
-fail "わざと落とす"
 
 # 代役: 引数と、-e で名指しされた環境変数だけを、工程ごとに控える。
 cat >"$T/bin/docker" <<'D'
