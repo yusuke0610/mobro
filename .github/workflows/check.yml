@@ -1,0 +1,39 @@
+name: 検査
+
+on:
+  pull_request:
+  push:
+    # 作業用の名前のほうは、デフォルトブランチを main に変えたら消す（#38）。
+    branches: [main, claude/vigilant-gates-446j7p]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    # shellcheck の版が flake.lock のものと揃うので、latest にせず固定する。
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false # 外の依存が無い
+      - name: 道具の版
+        run: go version && jq --version && shellcheck --version && bash --version
+      # 1 つ落ちても残りを動かし、結果を全部見せる。
+      - name: go vet
+        if: ${{ !cancelled() }}
+        run: go vet ./...
+      - name: go test
+        if: ${{ !cancelled() }}
+        run: go test ./...
+      - name: tests/run.sh
+        if: ${{ !cancelled() }}
+        run: tests/run.sh
+      - name: shellcheck
+        if: ${{ !cancelled() }}
+        run: shellcheck bin/mobro stages/*.sh tests/run.sh
