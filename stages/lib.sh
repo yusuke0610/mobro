@@ -44,3 +44,5 @@ get_open_issue() {
   jq -e '.state == "open"' "$out" >/dev/null \
     || { echo "#$ISSUE は open ではありません" >&2; return 1; }
 }
+
+echo $1 # わざと落とす
