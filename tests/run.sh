@@ -280,7 +280,8 @@ secret issues GH_TOKEN=SECRET-read
 cat >"$T/bin/claude" <<'D'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >"$CALLS/chat.args"
-env | grep SECRET >"$CALLS/chat.env" || true
+# 名前に SECRET を含む本物の鍵を拾って画面に出さないよう、試験用の値だけを控える。
+env | grep '=SECRET-' >"$CALLS/chat.env" || true
 D
 chmod +x "$T/bin/claude"
 if mobro </dev/null >/dev/null 2>&1; then fail "端末でないのにチャットを開いた"; fi
