@@ -17,7 +17,8 @@ if [ "$1" = info ] && [ -n "${DOCKER_DOWN:-}" ]; then exit 1; fi
 stage=$(basename "${!#}" .sh)
 for a in "$@"; do [ "$a" != TRY=1 ] || stage=try; done # inspect が案を試すとき
 printf '%s\n' "$@" >"$CALLS/$stage.args"
-env | grep -o '^[A-Z_]*=.*SECRET.*' >"$CALLS/$stage.env" || true
+# 手元の本物の鍵を拾って画面に出さないよう、試験用の値だけを控える。名前と前置きは問わない。
+env | grep '=.*SECRET-' >"$CALLS/$stage.env" || true
 echo "RAW-$stage"
 echo "警告: from-$stage"
 [ "$stage" != publish ] || echo "${PR_URL-https://github.com/someone/thing/pull/34}"
@@ -280,8 +281,8 @@ secret issues GH_TOKEN=SECRET-read
 cat >"$T/bin/claude" <<'D'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >"$CALLS/chat.args"
-# 名前に SECRET を含む本物の鍵を拾って画面に出さないよう、試験用の値だけを控える。
-env | grep '=SECRET-' >"$CALLS/chat.env" || true
+# docker の代役と同じ書き方で、試験用の値だけを控える。
+env | grep '=.*SECRET-' >"$CALLS/chat.env" || true
 D
 chmod +x "$T/bin/claude"
 if mobro </dev/null >/dev/null 2>&1; then fail "端末でないのにチャットを開いた"; fi
