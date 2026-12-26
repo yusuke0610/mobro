@@ -104,3 +104,7 @@ PR にした実行に使うと、PR のブランチの今の状態を取り直�
 `go test ./...` は `.env` の読み方と画面に出す文の作り方を確かめる。
 `tests/run.sh` は docker を代役に差し替え、秘密を渡す工程と制限の掛け方、
 パッチの受け渡しを確かめる。本物の Docker と Claude は使わない。
+
+PR を出すと、GitHub Actions が Linux で `go vet`、`go test`、`tests/run.sh`、shellcheck を動かす。
+`Dockerfile` を変えた PR では、`bin/mobro build` も確かめる。鍵は渡さない。
+macOS では回さないので、macOS の bash 3.2 だけで落ちる不具合は CI では見つからない。
