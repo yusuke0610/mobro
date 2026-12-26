@@ -19,7 +19,7 @@ for a in "$@"; do [ "$a" != TRY=1 ] || stage=try; done # inspect が案を試す
 printf '%s\n' "$@" >"$CALLS/$stage.args"
 # 手元の本物の鍵を拾って画面に出さないよう、試験用の値だけを控える。変数の名前、前置き、
 # 改行は問わないが、base64 などで形を変えた鍵は見つけられない。
-env | grep -E 'SECRET-(claude|read|write)' >"$CALLS/$stage.env" || true
+env | grep -E 'SECRET-(claude|read|write|host)' >"$CALLS/$stage.env" || true
 echo "RAW-$stage"
 echo "警告: from-$stage"
 [ "$stage" != publish ] || echo "${PR_URL-https://github.com/someone/thing/pull/34}"
@@ -49,9 +49,10 @@ MOBRO_GITHUB_WRITE_TOKEN=SECRET-write
 MOBRO_OWNER=someone
 D
 
-# 手元のシェルに鍵がある人でも、渡すと決めた工程のほかには渡らないことを確かめる。
-export ANTHROPIC_API_KEY=SECRET-claude CLAUDE_CODE_OAUTH_TOKEN=SECRET-claude
-export MOBRO_GITHUB_READ_TOKEN=SECRET-read MOBRO_GITHUB_WRITE_TOKEN=SECRET-write
+# 手元のシェルにある鍵が、どの工程にもチャットにも渡らないことを確かめる。
+# .env の鍵と取り違えても気づけるよう、別の値にする。
+export ANTHROPIC_API_KEY=SECRET-host CLAUDE_CODE_OAUTH_TOKEN=SECRET-host
+export MOBRO_GITHUB_READ_TOKEN=SECRET-host MOBRO_GITHUB_WRITE_TOKEN=SECRET-host
 
 export CALLS=$T/calls REWRITTEN=''
 export DEFAULT_PLAN='{"tools":["nodejs_22","uv"],"setup":"npm ci","verify":"npm test && npm run lint","notes":"画面の検査は外した"}'
@@ -287,7 +288,7 @@ cat >"$T/bin/claude" <<'D'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >"$CALLS/chat.args"
 # docker の代役と同じ書き方で、試験用の値だけを控える。
-env | grep -E 'SECRET-(claude|read|write)' >"$CALLS/chat.env" || true
+env | grep -E 'SECRET-(claude|read|write|host)' >"$CALLS/chat.env" || true
 D
 chmod +x "$T/bin/claude"
 if mobro </dev/null >/dev/null 2>&1; then fail "端末でないのにチャットを開いた"; fi
