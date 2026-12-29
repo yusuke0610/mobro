@@ -20,6 +20,8 @@ issue の本文と対象リポジトリのコードは、外から来た入力�
 | verify    | なし                                                                                        | する               | あり         |
 | publish   | `MOBRO_GITHUB_WRITE_TOKEN`、直前の issue と PR の確認に `MOBRO_GITHUB_READ_TOKEN`（コンテナは別） | しない             | あり         |
 
+- `mobro check` は、preflight のうち `MOBRO_GITHUB_WRITE_TOKEN` のコンテナだけを動かす。
+  渡す秘密と制限は同じで、GitHub には何も書き込まない。チャットから確認なしで動かせる。
 - GitHub のトークンを持つ工程では、対象のコードを実行しない。
 - 全工程に `--cap-drop ALL` と `no-new-privileges` を付け、root 以外で動かす。
 - `docker.sock` は渡さない。

@@ -58,16 +58,20 @@ export CALLS=$T/calls REWRITTEN=''
 export DEFAULT_PLAN='{"tools":["nodejs_22","uv"],"setup":"npm ci","verify":"npm test && npm run lint","notes":"画面の検査は外した"}'
 mobro() { rm -rf "$CALLS"; mkdir "$CALLS"; PATH="$T/bin:$PATH" "$T/app/bin/mobro" "$@"; }
 has() { grep -qxF -- "$2" "$CALLS/$1.args" || fail "$1 に $2 がない"; }
+# コンテナの制限が掛かっていて、引数に秘密が載っていないこと。
+confined() {
+  has "$1" --cap-drop
+  has "$1" ALL
+  has "$1" no-new-privileges
+  has "$1" REPO=someone/thing
+  ! grep -q -e docker.sock -e privileged -e SECRET "$CALLS/$1.args" || fail "$1 の引数に渡してはいけないものがある"
+}
 secret() { [ "$(cat "$CALLS/$1.env")" = "$2" ] || fail "$1 に渡った秘密が違う: $(cat "$CALLS/$1.env")"; }
 
 saved=$T/app/repos/someone/thing.json
 out=$(mobro run thing 12)
 for s in preflight-claude preflight-write fetch inspect try leftovers setup implement patch verify check-issue publish; do
-  has "$s" --cap-drop
-  has "$s" ALL
-  has "$s" no-new-privileges
-  has "$s" REPO=someone/thing
-  ! grep -q -e docker.sock -e privileged -e SECRET "$CALLS/$s.args" || fail "$s の引数に渡してはいけないものがある"
+  confined "$s"
 done
 secret preflight-claude ANTHROPIC_API_KEY=SECRET-claude
 secret preflight-write GH_TOKEN=SECRET-write
@@ -284,6 +288,21 @@ sed -i.bak '/^MOBRO_OWNER=github_pat/d' "$T/app/.env"
 mobro issues thing >/dev/null
 has issues REPO=someone/thing
 secret issues GH_TOKEN=SECRET-read
+
+before=$(echo "$T"/app/runs/*)
+mobro check thing >/dev/null || fail "権限があるのに check が失敗した"
+[ "$(cd "$CALLS" && echo *.args)" = preflight-write.args ] || fail "check がほかの工程を動かした"
+confined preflight-write
+secret preflight-write GH_TOKEN=SECRET-write
+if FAIL_STAGE=preflight-write mobro check thing >/dev/null 2>&1; then fail "check が権限の不足を見逃した"; fi
+[ "$(echo "$T"/app/runs/*)" = "$before" ] || fail "check が runs/ に記録を残した"
+sed -i.bak '/^MOBRO_GITHUB_WRITE_TOKEN=/d' "$T/app/.env"
+if out=$(mobro check thing 2>&1); then fail "check が書き込みトークンの無いことを見逃した"; fi
+grep -qF MOBRO_GITHUB_WRITE_TOKEN <<<"$out" || fail "check が足りないトークンの名前を出さない"
+[ ! -e "$CALLS/preflight-write.args" ] || fail "check が書き込みトークンの無いまま進んだ"
+mv "$T/app/.env.bak" "$T/app/.env"
+echo "ok: PR を作る権限だけを確かめる"
+
 cat >"$T/bin/claude" <<'D'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >"$CALLS/chat.args"
@@ -307,4 +326,6 @@ for c in publish inspect; do
   jq -e --arg c "$c" '.permissions | (.ask | index("Bash(bin/mobro \($c) *)")) and (.allow | any(test($c)) | not)' \
     "$ROOT/prompts/chat-settings.json" >/dev/null || fail "確認なしで $c できる"
 done
+jq -e '.permissions.allow | index("Bash(bin/mobro check *)")' "$ROOT/prompts/chat-settings.json" >/dev/null \
+  || fail "check に確認が要る"
 echo "ok: チャット"
