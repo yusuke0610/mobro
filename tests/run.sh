@@ -303,6 +303,45 @@ grep -qF MOBRO_GITHUB_WRITE_TOKEN <<<"$out" || fail "check が足りないトー
 mv "$T/app/.env.bak" "$T/app/.env"
 echo "ok: PR を作る権限だけを確かめる"
 
+# docker の代役は工程の中身を動かさない。GitHub の誤りの伝え方は、gh と git を代役にして
+# 工程を直接動かし、確かめる。
+mkdir "$T/github" "$T/stages"
+for s in lib issues fetch; do
+  sed -e "s|/tmp/|$T/|g" -e "s|/input/|$T/|g" -e "s|/mobro/stages|$T/stages|" "$ROOT/stages/$s.sh" >"$T/stages/$s.sh"
+done
+cat >"$T/github/gh" <<'D'
+#!/usr/bin/env bash
+for a in "$@"; do case $a in repos/*) path=$a ;; esac; done
+case $path in
+  repos/someone/thing) echo '{}'; exit 0 ;;
+  repos/someone/thing/issues/12) echo '{"number":12,"title":"直す","state":"open","html_url":"URL","body":"本文"}'; exit 0 ;;
+  repos/someone/thing/issues\?*) echo '#12 直す'; exit 0 ;;
+  repos/someone/denied*) echo '{}'; echo 'gh: Forbidden (HTTP 403)' >&2; exit 1 ;;
+esac
+echo '{"message":"Not Found"}'
+echo 'gh: Not Found (HTTP 404)' >&2
+exit 1
+D
+printf '%s\n' '#!/usr/bin/env bash' 'exit 128' >"$T/github/git"
+chmod +x "$T/github/gh" "$T/github/git"
+direct() { PATH="$T/github:$PATH" REPO=someone/$2 ISSUE=$3 bash "$T/stages/$1.sh" 2>&1; }
+direct issues thing 12 | grep -qF '#12 直す（open）' || fail "issue の本文が出ない"
+[ "$(direct issues thing '')" = '#12 直す' ] || fail "issue の一覧が出ない"
+if out=$(direct issues thing 99); then fail "無い番号を見逃した"; fi
+grep -qF '番号を確かめてください' <<<"$out" || fail "無い番号だと伝わらない"
+! grep -qF 'Repository access' <<<"$out" || fail "無い番号なのに、トークンを直させる"
+for n in 12 ''; do
+  if out=$(direct issues hidden "$n"); then fail "見えないリポジトリを見逃した"; fi
+  grep -qF 'someone/hidden が見えません' <<<"$out" || fail "見えないリポジトリだと伝わらない"
+  grep -qF 'Only select repositories' <<<"$out" || fail "見えないリポジトリの直し方が出ない"
+  ! grep -q -e '番号' -e message <<<"$out" || fail "見えないリポジトリなのに、番号か GitHub の生の応答を出した"
+done
+if out=$(direct issues denied 12); then fail "読めない issue を見逃した"; fi
+grep -qF 'Issues が Read-only か' <<<"$out" || fail "issue を読む権限の直し方が出ない"
+if out=$(direct fetch hidden 12); then fail "clone の失敗を見逃した"; fi
+grep -qF 'Only select repositories' <<<"$out" || fail "clone できないときの直し方が出ない"
+echo "ok: 読めない理由を伝え分ける"
+
 cat >"$T/bin/claude" <<'D'
 #!/usr/bin/env bash
 printf '%s\n' "$@" >"$CALLS/chat.args"

@@ -9,8 +9,8 @@ set -euo pipefail
 git -c credential.helper= \
   -c credential.helper='!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
   clone "https://github.com/$REPO.git" /input/src || {
-  echo "MOBRO_GITHUB_READ_TOKEN で $REPO を clone できません。リポジトリ名と、"
-  echo "トークンの Repository access に $REPO があり、Contents が Read-only かを確かめてください。"
+  echo "MOBRO_GITHUB_READ_TOKEN で $REPO を clone できません。"
+  explain_read_token
   exit 1
 } >&2
 
