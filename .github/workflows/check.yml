@@ -3,8 +3,7 @@ name: 検査
 on:
   pull_request:
   push:
-    # 作業用の名前のほうは、デフォルトブランチを main に変えたら消す（#38）。
-    branches: [main, claude/vigilant-gates-446j7p]
+    branches: [main]
 
 permissions:
   contents: read
