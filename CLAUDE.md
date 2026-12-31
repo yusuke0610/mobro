@@ -19,6 +19,7 @@ flake.nix の devShell は colima と docker まで取り寄せて重いので�
 - 外から来た文（issue、対象のコード、Claude の出力）は、制御文字を落としてから画面に出す。
 - 本体は Go の標準ライブラリだけで書く。コンテナの中の工程は bash で書く。
 - `bin/mobro` と `tests/run.sh` は macOS の bash 3.2 でも動かす。変数のすぐ後ろに全角文字が続くときは `${name}` と書く。
+- 機能を足す前に、本体か外付けかを ADR 0007 の線で決める。外付けには本体の鍵を渡さず、`bin/mobro` を呼ぶか、記録（`runs/` と `repos/`）を読むだけにする。
 - 画面の文、コメント、文書は日本語で書く。使う人はコードを読まないので、画面の文は短く、普通の言葉にする。
 - 命令や工程を変えたら、README.md、prompts/chat.md、prompts/chat-settings.json も合わせる。
 - 振る舞いを変えたら tests/run.sh か cmd/mobro のテストを足す。方針を変えたら ADR を足す。
