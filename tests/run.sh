@@ -57,6 +57,9 @@ D
 export ANTHROPIC_API_KEY=SECRET-host CLAUDE_CODE_OAUTH_TOKEN=SECRET-host
 export MOBRO_GITHUB_READ_TOKEN=SECRET-host MOBRO_GITHUB_WRITE_TOKEN=SECRET-host
 
+# フックの中や、クラウドの Claude Code から動かしても、結果が変わらないようにする。
+unset MOBRO_SESSION CLAUDE_CODE_REMOTE CLAUDE_ENV_FILE
+
 export CALLS=$T/calls REWRITTEN=''
 export DEFAULT_PLAN='{"tools":["nodejs_22","uv"],"setup":"npm ci","verify":"npm test && npm run lint","notes":"画面の検査は外した"}'
 mobro() { rm -rf "$CALLS"; mkdir "$CALLS"; PATH="$T/bin:$PATH" "$T/app/bin/mobro" "$@"; }
@@ -102,6 +105,7 @@ for s in try setup implement verify; do
 done
 has publish 'VERIFY_CMD=npm test && npm run lint'
 has publish 'PLAN_NOTES=画面の検査は外した'
+has implement MOBRO_SESSION=1
 grep -qxF '      検査: npm test && npm run lint' <<<"$out" || fail "決めた検査が画面に出ない"
 jq -e '.verify == "npm test && npm run lint" and .generated == ["node_modules/"]' "$saved" >/dev/null || fail "決めた方法が残らない"
 grep -q '/plan.json:/plan.json:ro$' "$CALLS/patch.args" || fail "命令が作るものが patch に伝わらない"
@@ -323,6 +327,7 @@ cat >"$T/bin/claude" <<'D'
 printf '%s\n' "$@" >"$CALLS/chat.args"
 # docker の代役と同じ書き方で、試験用の値だけを控える。
 env | grep -E 'SECRET-(claude|read|write|host)' >"$CALLS/chat.env" || true
+echo "${MOBRO_SESSION:-}" >"$CALLS/chat.session"
 D
 chmod +x "$T/bin/claude"
 if mobro </dev/null >/dev/null 2>&1; then fail "端末でないのにチャットを開いた"; fi
@@ -337,8 +342,59 @@ has chat manual
 has chat --strict-mcp-config
 grep -q '「someone」' "$CALLS/chat.args" || fail "チャットに所有者が伝わらない"
 secret chat ''
+[ "$(cat "$CALLS/chat.session")" = 1 ] || fail "チャットで開発用のフックが動く"
 for c in publish inspect; do
   jq -e --arg c "$c" '.permissions | (.ask | index("Bash(bin/mobro \($c) *)")) and (.allow | any(test($c)) | not)' \
     "$ROOT/prompts/chat-settings.json" >/dev/null || fail "確認なしで $c できる"
 done
 echo "ok: チャット"
+
+# 開発用のフック。検査の道具を代役にし、写しの上で動かす。
+H=$T/hooks
+mkdir -p "$H/bin" "$H/repo/tests"
+cp -R "$ROOT/bin" "$ROOT/cmd" "$ROOT/go.mod" "$ROOT/flake.lock" "$ROOT/stages" "$ROOT/prompts" "$ROOT/.claude" "$H/repo/"
+cat >"$H/stub" <<'D'
+#!/usr/bin/env bash
+name=$(basename "$0")
+echo "$name" >>"$HOOK_CALLS"
+echo "LOG-$name"
+[ "${FAIL_CHECK:-}" != "$name" ]
+D
+chmod +x "$H/stub"
+for p in bin/go bin/shellcheck bin/curl repo/tests/run.sh; do cp "$H/stub" "$H/$p"; done
+git init --quiet "$H/repo"
+export HOOK_CALLS=$H/calls
+hook() { : >"$HOOK_CALLS"; PATH="$H/bin:$PATH" "$H/repo/.claude/hooks/$1.sh"; }
+stop() { hook check <<<"{\"stop_hook_active\":${1:-false}}"; }
+ran() { [ "$(sort -u "$HOOK_CALLS" | tr '\n' ' ')" = "$1" ] || fail "フック: $2: $(cat "$HOOK_CALLS")"; }
+hook start
+ran '' "手元で道具を入れようとした"
+stop
+ran '' "何も変えていないのに検査が動いた"
+echo '// 変更' >>"$H/repo/cmd/mobro/run.go"
+MOBRO_SESSION=1 stop
+ran '' "mobro が開いた Claude で検査が動いた"
+for s in go run.sh shellcheck; do
+  if out=$(FAIL_CHECK=$s stop 2>&1); then fail "フックが $s の失敗を見逃した"; fi
+  ran 'go run.sh shellcheck ' "動かない検査がある"
+  grep -qx "LOG-$s" <<<"$out" || fail "落ちた $s の記録が Claude に伝わらない"
+  out=$(FAIL_CHECK=$s stop true) || fail "直せない失敗で、Claude を終わらせない"
+  jq -e --arg s "$s" '.systemMessage | test("落ちたまま.*" + $s)' <<<"$out" >/dev/null || fail "落ちたままの検査を利用者に知らせない"
+done
+stop
+ran 'go run.sh shellcheck ' "落ちたあと、検査が動き直さない"
+git -C "$H/repo" add -A
+stop
+ran '' "通ったあとに変えていないのに、検査が動いた"
+rm "$H/repo/cmd/mobro/pr.go"
+stop
+ran 'go run.sh shellcheck ' "ファイルを消しても検査が動かない"
+out=$(CLAUDE_CODE_REMOTE=true FAIL_CHECK=shellcheck hook start 2>/dev/null) || fail "道具を入れられないと、セッションが始まらない"
+ran 'curl shellcheck ' "クラウドで道具を入れようとしない"
+grep -qF '入れられませんでした' <<<"$out" || fail "道具を入れられないことを伝えない"
+[ ! -e "$H/repo/.build/tools/shellcheck" ] || fail "中身の違う道具を入れた"
+jq -e '.permissions.deny | index("Read(./.env)")' "$ROOT/.claude/settings.json" >/dev/null || fail "開発中の Claude が .env を読める"
+for s in $(jq -r '.hooks[][].hooks[].command' "$ROOT/.claude/settings.json" | sed 's#.*/\(\.claude/\)#\1#'); do
+  [ -x "$ROOT/$s" ] || fail "フックを動かせない: $s"
+done
+echo "ok: 開発用のフック"

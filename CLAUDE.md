@@ -5,8 +5,10 @@ GitHub の issue 1 件を PR にする道具。使い方と工程は README.md�
 ## 検査
 
 ```sh
-go vet ./... && go test ./... && tests/run.sh && shellcheck bin/mobro stages/*.sh tests/run.sh
+go vet ./... && go test ./... && tests/run.sh && shellcheck bin/mobro stages/*.sh tests/run.sh .claude/hooks/*.sh
 ```
+
+Claude Code では、コードを変えて作業を終えるときに、フックが同じ検査を回す（`.claude/hooks/check.sh`）。
 
 要る道具は go（1.26）、jq、shellcheck だけ。本物の Docker と Claude は使わない。
 Mac では flake.nix の環境に入って動かす。Linux では、この道具と bash 4 以上があれば入らなくてよい（環境は colima と docker まで取り寄せて重い）。
@@ -18,7 +20,7 @@ Mac では flake.nix の環境に入って動かす。Linux では、この道�
 - 鍵の値を、画面、ログ、コマンドの引数に出さない。`.env` の誤りを伝える文にも載せない。
 - 外から来た文（issue、対象のコード、Claude の出力）は、制御文字を落としてから画面に出す。
 - 本体は Go の標準ライブラリだけで書く。コンテナの中の工程は bash で書く。
-- 動かす環境は flake.nix だけを前提にし、macOS の bash 3.2 には合わせない。ただし `bin/mobro` は、go が無いときの案内を出すまで 3.2 でも動く書き方にする（ADR 0009）。
+- 動かす環境は flake.nix だけを前提にし、macOS の bash 3.2 には合わせない（ADR 0009）。ただし、環境の外でも動く `.claude/hooks/` と、go が無いときの案内を出すまでの `bin/mobro` は、3.2 でも動く書き方にする。変数のすぐ後ろに全角文字が続くときは `${name}` と書く。
 - 機能を足す前に、本体か外付けかを ADR 0007 の線で決める。外付けには本体の鍵を渡さず、`bin/mobro` を呼ぶか、記録（`runs/` と `repos/`）を読むだけにする。
 - 画面の文、コメント、文書は日本語で書く。使う人はコードを読まないので、画面の文は短く、普通の言葉にする。
 - 命令や工程を変えたら、README.md、prompts/chat.md、prompts/chat-settings.json も合わせる。
