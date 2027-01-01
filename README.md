@@ -40,6 +40,47 @@ VM の大きさは `MOBRO_VM_CPUS`（既定 4）と `MOBRO_VM_MEMORY`（既定 8
 確かめてから、`run --dry-run` を動かして結果を説明する。権限が足りなければ、始める前に
 直し方を伝える。PR を作る前には必ず確認を求める。`.env` の鍵は渡さない。
 
+## 全体の構成
+
+今は、すべてが自分の PC の中で動く。工程ごとに使い捨てのコンテナを起動し、要る鍵だけを渡す。
+docker は、flake の環境では mobro 専用の VM で動く。
+
+```mermaid
+flowchart TB
+  subgraph pc["自分の PC"]
+    term["ターミナル"]
+    chat["チャット<br>PC の Claude Code"]
+    env[".env<br>鍵の置き場"]
+    core["mobro 本体<br>Go の CLI"]
+    rec[("記録<br>runs/ と repos/")]
+    subgraph vm["docker"]
+      withclaude["Claude の鍵だけを渡す<br>鍵の確認<br>inspect、implement"]
+      withgithub["GitHub の鍵だけを渡す<br>権限の確認<br>fetch、publish"]
+      nokey["鍵を渡さない<br>setup、patch<br>verify"]
+    end
+  end
+
+  claude["Anthropic の API"]
+  github["GitHub"]
+  dist["道具と依存の配布元<br>Nix、npm など"]
+
+  term --> chat
+  term --> core
+  chat --> core
+  env --> core
+  core <-->|"入力と結果"| rec
+  core --> withclaude
+  core --> withgithub
+  core --> nokey
+  withclaude <--> claude
+  withgithub <--> github
+  nokey <--> dist
+```
+
+チャットの Claude Code は、`.env` の鍵ではなく、PC のログインで Anthropic の API を使う。
+コンテナは、`runs/` のうち、その工程に要る所だけを読み書きする。MCP は、チャットにも工程にもつないでいない。
+クラウドで動かすときの分け方の案は [ADR 0008](docs/adr/0008-cloud-boundaries.md) にある。まだ作っていない。
+
 ## 工程
 
 `preflight` → `fetch` →（初めての対象だけ `inspect`）→ `setup` → `implement` → `patch` → `verify` → `publish`
@@ -84,7 +125,8 @@ PR にした実行に使うと、PR のブランチの今の状態を取り直�
 ログの最後も出す。トークンの期限が 7 日を切ったときと、パッチが CI の定義を
 変えたときは警告する。最後に、Claude が許可されず断られた操作を並べる。全部を画面で見るには `--verbose` を付ける。
 
-`runs/<実行ID>/` に残る。
+`runs/<実行ID>/` に残る。実行ID は、始めた日時、対象、issue の番号に、ランダムな 8 文字を
+付けたもので、同じ issue を同時に始めても重ならない。
 
 | 場所                 | 中身                                   |
 | -------------------- | -------------------------------------- |
@@ -100,6 +142,9 @@ PR にした実行に使うと、PR のブランチの今の状態を取り直�
 
 道具と依存は、対象ごとの docker ボリューム `mobro-nix-*` と `mobro-home-*` に残る。
 
+画面や入り口などを足すときは、本体に入れず、コマンドを呼ぶか、この記録を読む外付けとして
+作る。線の引き方は [ADR 0007](docs/adr/0007-core-and-add-ons.md) にある。
+
 ## テスト
 
 本体は Go で、`cmd/mobro` にある。`bin/mobro` は、それをビルドして実行する。
@@ -111,4 +156,5 @@ PR にした実行に使うと、PR のブランチの今の状態を取り直�
 
 PR を出すと、GitHub Actions が Linux で `go vet`、`go test`、`tests/run.sh`、shellcheck を動かす。
 `Dockerfile` を変えた PR では、`bin/mobro build` も確かめる。鍵は渡さない。
-macOS では回さないので、macOS の bash 3.2 だけで落ちる不具合は CI では見つからない。
+Claude Code で mobro を直すときは、`.claude/` のフックが、作業の終わりに同じ検査を回す。
+CI は macOS では回さないので、macOS の bash 3.2 だけで落ちる不具合は CI では見つからない。

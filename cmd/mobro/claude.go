@@ -126,6 +126,10 @@ func truncate(s string, limit int, suffix string) string {
 	return s
 }
 
+// noDevHooks は、mobro が開いた Claude で、mobro の開発用のフック（.claude/hooks/）を止める。
+// チャットは mobro のフォルダで開き、implement は対象の設定を読むので、対象が mobro なら動いてしまう。
+const noDevHooks = "MOBRO_SESSION=1"
+
 // chat はホストの Claude Code を mobro の案内役として開く。.env の鍵は渡さない。PR を作る
 // publish は必ず確認を求める。issue の文に誘導されても届かないよう、道具と MCP を絞る。
 func (a *app) chat() error {
@@ -159,5 +163,5 @@ func (a *app) chat() error {
 		"--strict-mcp-config",
 		"--settings", filepath.Join(a.root, "prompts", "chat-settings.json"),
 		"--append-system-prompt", strings.TrimRight(strings.ReplaceAll(string(prompt), "{{OWNER}}", owner), "\n"),
-	}, cleanEnv())
+	}, append(cleanEnv(), noDevHooks))
 }

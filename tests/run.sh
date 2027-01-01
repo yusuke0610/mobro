@@ -54,6 +54,9 @@ D
 export ANTHROPIC_API_KEY=SECRET-host CLAUDE_CODE_OAUTH_TOKEN=SECRET-host
 export MOBRO_GITHUB_READ_TOKEN=SECRET-host MOBRO_GITHUB_WRITE_TOKEN=SECRET-host
 
+# フックの中や、クラウドの Claude Code から動かしても、結果が変わらないようにする。
+unset MOBRO_SESSION CLAUDE_CODE_REMOTE CLAUDE_ENV_FILE
+
 export CALLS=$T/calls REWRITTEN=''
 export DEFAULT_PLAN='{"tools":["nodejs_22","uv"],"setup":"npm ci","verify":"npm test && npm run lint","notes":"画面の検査は外した"}'
 mobro() { rm -rf "$CALLS"; mkdir "$CALLS"; PATH="$T/bin:$PATH" "$T/app/bin/mobro" "$@"; }
@@ -67,6 +70,7 @@ confined() {
   ! grep -q -e docker.sock -e privileged -e SECRET "$CALLS/$1.args" || fail "$1 の引数に渡してはいけないものがある"
 }
 secret() { [ "$(cat "$CALLS/$1.env")" = "$2" ] || fail "$1 に渡った秘密が違う: $(cat "$CALLS/$1.env")"; }
+run_id() { sed -n 's|^ログ: .*/runs/\(.*\)/logs$|\1|p' <<<"$1"; }
 
 saved=$T/app/repos/someone/thing.json
 out=$(mobro run thing 12)
@@ -102,34 +106,30 @@ for s in try setup implement verify; do
 done
 has publish 'VERIFY_CMD=npm test && npm run lint'
 has publish 'PLAN_NOTES=画面の検査は外した'
+has implement MOBRO_SESSION=1
 grep -qxF '      検査: npm test && npm run lint' <<<"$out" || fail "決めた検査が画面に出ない"
 jq -e '.verify == "npm test && npm run lint" and .generated == ["node_modules/"]' "$saved" >/dev/null || fail "決めた方法が残らない"
 grep -q '/plan.json:/plan.json:ro$' "$CALLS/patch.args" || fail "命令が作るものが patch に伝わらない"
-sleep 1
 out=$(mobro run thing 12 --dry-run)
 [ ! -e "$CALLS/inspect.args" ] && [ ! -e "$CALLS/try.args" ] || fail "決まっているのに調べ直した"
 grep -qxF '検査: npm test && npm run lint' <<<"$out" || fail "使う検査が画面に出ない"
 before=$(cat "$saved")
-sleep 1
 if FAIL_STAGE=try mobro inspect thing 'lint を外して' >/dev/null 2>&1; then fail "通らない方法を決めた"; fi
 [ "$(cat "$saved")" = "$before" ] || fail "通らなかったのに、前の方法を消した"
-grep -qF 'lint を外して' "$T"/app/runs/*-thing-inspect/inspect/history.md || fail "要望が伝わらない"
-grep -qx RAW-try "$T"/app/runs/*-thing-inspect/inspect/history.md || fail "通らなかった理由が、次の案に伝わらない"
+grep -qF 'lint を外して' "$T"/app/runs/*-thing-inspect-*/inspect/history.md || fail "要望が伝わらない"
+grep -qx RAW-try "$T"/app/runs/*-thing-inspect-*/inspect/history.md || fail "通らなかった理由が、次の案に伝わらない"
 [ ! -e "$CALLS/setup.args" ] || fail "inspect が実装まで進んだ"
-sleep 1
 PLAN='{"tools":[],"setup":"","verify":"npm test","notes":""}' mobro inspect thing 'lint を外して' >/dev/null
 jq -e '.verify == "npm test"' "$saved" >/dev/null || fail "要望に合わせた方法が残らない"
-sleep 1
-REWRITTEN='"go.sum"' mobro inspect thing >/dev/null
-grep -qF 'go.sum' "$(find "$T/app/runs" -path '*-thing-inspect/inspect/history.md' | sort | tail -n 1)" || fail "書き換えたことが、次の案に伝わらない"
+out=$(REWRITTEN='"go.sum"' mobro inspect thing)
+id=$(run_id "$out")
+grep -qF 'go.sum' "$T/app/runs/$id/inspect/history.md" || fail "書き換えたことが、次の案に伝わらない"
 jq -e '.notes | test("go.sum")' "$saved" >/dev/null || fail "書き換えを避けられないことを残さない"
 for bad in '{"tools":["x ]; y"],"setup":"","verify":"a","notes":""}' '{"tools":[],"setup":"","verify":"a\nb","notes":""}'; do
-  sleep 1
   if PLAN=$bad mobro inspect thing >/dev/null 2>&1; then fail "使えない方法を受け取った: $bad"; fi
   [ ! -e "$CALLS/try.args" ] || fail "使えない方法を試した: $bad"
 done
 rm "$saved"
-sleep 1
 out=$(FAIL_STAGE=try mobro run thing 12 --dry-run)
 has verify VERIFY_CMD=
 grep -qF '検査: なし' <<<"$out" || fail "検査が無いことを伝えない"
@@ -139,17 +139,26 @@ if mobro run thing 12 --dry-run >/dev/null 2>&1; then fail "使わなくなっ�
 sed -i.bak '/^MOBRO_VERIFY_CMD/d' "$T/app/.env"
 echo "ok: 準備と検査の方法"
 
-sleep 1
 mobro run thing 12 --dry-run >/dev/null
 [ -e "$CALLS/verify.args" ] && [ ! -e "$CALLS/publish.args" ] || fail "dry-run が publish を呼んだ"
 [ -e "$CALLS/preflight-claude.args" ] || fail "dry-run が Claude の鍵を確かめない"
 [ ! -e "$CALLS/preflight-write.args" ] || fail "dry-run が書き込みトークンを使った"
 echo "ok: dry-run"
 
-sleep 1
 if FAIL_STAGE=setup mobro run thing 12 --dry-run >/dev/null 2>&1; then fail "失敗した工程を見逃した"; fi
 [ ! -e "$CALLS/implement.args" ] || fail "失敗のあとに進んだ"
 echo "ok: 失敗で止まる"
+
+# 同じ issue を同時に始めても、実行ID が重ならず、どれも最後まで進む。
+pids=()
+for i in 1 2 3 4; do
+  mkdir "$T/same-$i"
+  CALLS=$T/same-$i PATH="$T/bin:$PATH" "$T/app/bin/mobro" run thing 12 --dry-run >"$T/same-$i/out" 2>&1 &
+  pids+=($!)
+done
+for pid in "${pids[@]}"; do wait "$pid" || fail "同時に始めた実行が失敗した: $(cat "$T"/same-*/out)"; done
+[ "$(for i in 1 2 3 4; do run_id "$(cat "$T/same-$i/out")"; done | sort -u | wc -l)" -eq 4 ] || fail "同時に始めた実行の記録が分かれない"
+echo "ok: 同時に始める"
 
 MOBRO_COLIMA_PROFILE=x HOME=$(cd "$T" && pwd -P) mobro build >/dev/null
 [ ! -e "$CALLS/colima.args" ] || fail "docker に繋がるのに VM を起動した"
@@ -160,7 +169,6 @@ if DOCKER_DOWN=1 MOBRO_COLIMA_PROFILE='' mobro build >/dev/null 2>&1; then fail 
 [ ! -e "$CALLS/colima.args" ] || fail "flake の環境の外で VM を起動した"
 echo "ok: VM の起動"
 
-sleep 1
 out=$(mobro run thing 12 --dry-run)
 ! grep -q -e RAW- -e '"type"' -e $'\033' <<<"$out" || fail "生のログか制御文字が画面に出た"
 grep -qF 'Claude: 直す' <<<"$out" || fail "Claude の発言が画面に出ない"
@@ -169,24 +177,19 @@ grep -qxF '    警告: from-fetch' <<<"$out" || fail "警告が画面に出な�
 ! grep -q -e from-inspect -e from-setup -e from-verify <<<"$out" || fail "対象のコードの出力を警告として出した"
 grep -qF -- '- Bash go test' <<<"$out" || fail "断られた操作が画面に出ない"
 grep -qx RAW-setup "$T"/app/runs/*/logs/setup.log || fail "ログがファイルに残っていない"
-sleep 1
 out=$(mobro run thing 12 --dry-run --verbose)
 grep -qx RAW-setup <<<"$out" || fail "--verbose で生のログが出ない"
 for s in setup implement; do
-  sleep 1
   if out=$(FAIL_STAGE=$s mobro run thing 12 --dry-run 2>&1); then fail "$s の失敗を見逃した"; fi
   grep -qx "RAW-$s" <<<"$out" || fail "$s が失敗したのにログの最後が出ない"
 done
 echo "ok: 画面の出力"
 
-sleep 1
 for s in preflight-claude preflight-write; do
   if FAIL_STAGE=$s mobro run thing 12 >/dev/null 2>&1; then fail "$s の失敗を見逃した"; fi
   [ ! -e "$CALLS/fetch.args" ] || fail "$s が失敗したのに進んだ"
   [ -e "$CALLS/preflight-write.args" ] || fail "$s が失敗して残りを確かめなかった"
-  sleep 1
 done
-sleep 1
 if out=$(FAIL_STAGE=publish mobro run thing 12 2>&1); then fail "publish の失敗を見逃した"; fi
 id=$(sed -n 's/.*mobro publish \([^ ]*\) .*/\1/p' <<<"$out")
 [ -n "$id" ] || fail "publish のやり直し方が出ない"
@@ -199,29 +202,26 @@ has publish REPO=someone/thing
 has publish ISSUE=12
 secret publish GH_TOKEN=SECRET-write
 if mobro publish "$id" >/dev/null 2>&1; then fail "同じ実行を 2 回 PR にした"; fi
-sleep 1
 if out=$(FAIL_STAGE=verify mobro run thing 12 --dry-run 2>&1); then fail "verify の失敗を見逃した"; fi
-id=$(sed -n 's|^ログ: .*/runs/\(.*\)/logs$|\1|p' <<<"$out")
+id=$(run_id "$out")
 [ -n "$id" ] || fail "ログの場所が出ない"
 if mobro publish "$id" >/dev/null 2>&1; then fail "検査を通っていない実行を PR にした"; fi
 if mobro publish ../x >/dev/null 2>&1; then fail "実行ID でないものを受け取った"; fi
 echo "ok: 権限の確認と publish のやり直し"
 
-sleep 1
 ISSUE_JSON='{"number":12,"repository_url":"https://api.github.com/repos/someone/thing"}'
-mobro run thing 12 --dry-run >/dev/null
-parent=$(basename "$(find "$T/app/runs" -mindepth 1 -maxdepth 1 | sort | tail -n 1)")
+out=$(mobro run thing 12 --dry-run)
+parent=$(run_id "$out")
 echo "$ISSUE_JSON" >"$T/app/runs/$parent/input/issue.json"
 if mobro continue "$parent" 直して >/dev/null 2>&1; then fail "会話の無い実行を続けた"; fi
 sid=0123abcd-0000-4000-8000-0123456789ab
 echo '{"type":"result","session_id":"'$sid'"}' >>"$T/app/runs/$parent/claude/events.jsonl"
 echo '{}' >"$T/app/runs/$parent/claude/session.jsonl"
 if mobro continue "$parent" ' ' >/dev/null 2>&1; then fail "空の依頼で続けた"; fi
-sleep 1
 # shellcheck disable=SC2016
 request='ここを $(id) 直して' # 展開されずに届くことを見る
 out=$(mobro continue "$parent" "$request")
-child=$(sed -n 's|^ログ: .*/runs/\(.*\)/logs$|\1|p' <<<"$out")
+child=$(run_id "$out")
 [ -n "$child" ] && [ "$child" != "$parent" ] || fail "続きが新しい実行にならない"
 [ "$(cat "$T/app/runs/$child/request/request.md")" = "$request" ] || fail "依頼がそのまま残らない"
 [ "$(cat "$T/app/runs/$child/parent")" = "$parent" ] || fail "前の実行が分からない"
@@ -245,9 +245,7 @@ keep_session() { # 本物の Claude が残す記録の代わり
   echo '{"type":"result","session_id":"'$sid'"}' >>"$T/app/runs/$1/claude/events.jsonl"
   echo '{}' >"$T/app/runs/$1/claude/session.jsonl"
 }
-run_id() { sed -n 's|^ログ: .*/runs/\(.*\)/logs$|\1|p' <<<"$1"; }
 keep_session "$child"
-sleep 1
 fix=$(run_id "$(mobro continue "$child" 直して)")
 [ -n "$fix" ] || fail "PR にした実行を続けられない"
 for s in check-issue fetch implement; do
@@ -258,7 +256,6 @@ secret fetch GH_TOKEN=SECRET-read
 ! grep -q /parent/patch "$CALLS/setup.args" || fail "PR に入っている変更を、もう一度当てようとした"
 [ ! -e "$CALLS/publish.args" ] && [ ! -e "$CALLS/preflight-write.args" ] || fail "PR の続きが書き込みをした"
 keep_session "$fix"
-sleep 1
 fix2=$(run_id "$(mobro continue "$fix" 直して)")
 [ ! -e "$CALLS/fetch.args" ] || fail "PR に足す前の続きが、変更を捨てて取り直した"
 has setup "$(cd "$T/app" && pwd -P)/runs/$fix/patch:/parent/patch:ro"
@@ -270,7 +267,6 @@ has publish "PR_BRANCH=$branch"
 secret publish GH_TOKEN=SECRET-write
 if mobro publish "$fix2" >/dev/null 2>&1; then fail "同じ修正を 2 回足した"; fi
 keep_session "$fix2"
-sleep 1
 mobro continue "$fix2" 直して >/dev/null
 has fetch "PR_BRANCH=$branch"
 echo '{"number":34,"branch":"main"}' >"$T/app/runs/$fix2/pr.json"
@@ -278,6 +274,45 @@ if mobro continue "$fix2" 直して >/dev/null 2>&1; then fail "mobro のもの�
 rm "$T/app/runs/$fix2/pr.json"
 if mobro continue "$fix2" 直して >/dev/null 2>&1; then fail "PR の分からない実行を続けた"; fi
 echo "ok: PR の続きから直す"
+
+# docker の代役は工程の中身を動かさないので、置き場所だけを差し替えた patch.sh を直接動かす。
+# 引数は、作業ツリーに加える変更。
+patch_stage() {
+  local p=$T/patch-stage
+  rm -rf "$p"
+  mkdir -p "$p/tmp" "$p/patch" "$p/input/src/.github/workflows"
+  sed -E "s#/(tmp|tree|input|patch|plan\.json)#$p&#g" "$ROOT/stages/patch.sh" >"$p/patch.sh"
+  echo '{}' >"$p/plan.json"
+  (
+    export GIT_CONFIG_GLOBAL=/dev/null # 手元の git の設定に左右されないようにする
+    cd "$p/input/src"
+    printf 'on: push\njobs: {}\n' >.github/workflows/ci.yml
+    git init --quiet -b main
+    git add -A
+    git -c user.name=test -c user.email=test@localhost commit --quiet -m 元
+    git clone --quiet . "$p/tree"
+    cd "$p/tree"
+    echo 変更 >a.txt
+    eval "$1"
+    bash "$p/patch.sh"
+  )
+}
+warns() {
+  out=$(patch_stage "$2") || fail "$1: patch が失敗した"
+  grep -q '^警告: .*Workflows' <<<"$out" || fail "$1: CI の定義を変えた警告が出ない"
+}
+ci='echo "# 変更" >>.github/workflows/ci.yml'
+warns 変更 "$ci"
+# 一覧がパイプに収まらない量（64 KiB より多い）にする。
+name=$(printf '%0150d' 0)
+warns 変更が多い "$ci; seq 2000 | sed 's/^/$name/' | xargs touch"
+warns 日本語の名前 'echo "on: push" >.github/workflows/検査.yml'
+warns 移動 'mv .github/workflows/ci.yml ci.yml'
+warns 削除 'rm .github/workflows/ci.yml'
+out=$(patch_stage 'mkdir -p docs/.github/workflows; echo x >docs/.github/workflows/ci.yml; echo x >.github/CODEOWNERS') \
+  || fail "CI の定義を変えない patch が失敗した"
+! grep -q '^警告: ' <<<"$out" || fail "CI の定義を変えていないのに警告が出た"
+echo "ok: CI の定義を変えた警告"
 
 echo 'MOBRO_OWNER=github_pat_SECRET' >>"$T/app/.env"
 if out=$(mobro run thing 12 2>&1); then fail "MOBRO_OWNER の誤りを見逃した"; fi
@@ -347,6 +382,7 @@ cat >"$T/bin/claude" <<'D'
 printf '%s\n' "$@" >"$CALLS/chat.args"
 # docker の代役と同じ書き方で、試験用の値だけを控える。
 env | grep -E 'SECRET-(claude|read|write|host)' >"$CALLS/chat.env" || true
+echo "${MOBRO_SESSION:-}" >"$CALLS/chat.session"
 D
 chmod +x "$T/bin/claude"
 if mobro </dev/null >/dev/null 2>&1; then fail "端末でないのにチャットを開いた"; fi
@@ -361,6 +397,7 @@ has chat manual
 has chat --strict-mcp-config
 grep -q '「someone」' "$CALLS/chat.args" || fail "チャットに所有者が伝わらない"
 secret chat ''
+[ "$(cat "$CALLS/chat.session")" = 1 ] || fail "チャットで開発用のフックが動く"
 for c in publish inspect; do
   jq -e --arg c "$c" '.permissions | (.ask | index("Bash(bin/mobro \($c) *)")) and (.allow | any(test($c)) | not)' \
     "$ROOT/prompts/chat-settings.json" >/dev/null || fail "確認なしで $c できる"
@@ -368,3 +405,53 @@ done
 jq -e '.permissions.allow | index("Bash(bin/mobro check *)")' "$ROOT/prompts/chat-settings.json" >/dev/null \
   || fail "check に確認が要る"
 echo "ok: チャット"
+
+# 開発用のフック。検査の道具を代役にし、写しの上で動かす。
+H=$T/hooks
+mkdir -p "$H/bin" "$H/repo/tests"
+cp -R "$ROOT/bin" "$ROOT/cmd" "$ROOT/go.mod" "$ROOT/flake.lock" "$ROOT/stages" "$ROOT/prompts" "$ROOT/.claude" "$H/repo/"
+cat >"$H/stub" <<'D'
+#!/usr/bin/env bash
+name=$(basename "$0")
+echo "$name" >>"$HOOK_CALLS"
+echo "LOG-$name"
+[ "${FAIL_CHECK:-}" != "$name" ]
+D
+chmod +x "$H/stub"
+for p in bin/go bin/shellcheck bin/curl repo/tests/run.sh; do cp "$H/stub" "$H/$p"; done
+git init --quiet "$H/repo"
+export HOOK_CALLS=$H/calls
+hook() { : >"$HOOK_CALLS"; PATH="$H/bin:$PATH" "$H/repo/.claude/hooks/$1.sh"; }
+stop() { hook check <<<"{\"stop_hook_active\":${1:-false}}"; }
+ran() { [ "$(sort -u "$HOOK_CALLS" | tr '\n' ' ')" = "$1" ] || fail "フック: $2: $(cat "$HOOK_CALLS")"; }
+hook start
+ran '' "手元で道具を入れようとした"
+stop
+ran '' "何も変えていないのに検査が動いた"
+echo '// 変更' >>"$H/repo/cmd/mobro/run.go"
+MOBRO_SESSION=1 stop
+ran '' "mobro が開いた Claude で検査が動いた"
+for s in go run.sh shellcheck; do
+  if out=$(FAIL_CHECK=$s stop 2>&1); then fail "フックが $s の失敗を見逃した"; fi
+  ran 'go run.sh shellcheck ' "動かない検査がある"
+  grep -qx "LOG-$s" <<<"$out" || fail "落ちた $s の記録が Claude に伝わらない"
+  out=$(FAIL_CHECK=$s stop true) || fail "直せない失敗で、Claude を終わらせない"
+  jq -e --arg s "$s" '.systemMessage | test("落ちたまま.*" + $s)' <<<"$out" >/dev/null || fail "落ちたままの検査を利用者に知らせない"
+done
+stop
+ran 'go run.sh shellcheck ' "落ちたあと、検査が動き直さない"
+git -C "$H/repo" add -A
+stop
+ran '' "通ったあとに変えていないのに、検査が動いた"
+rm "$H/repo/cmd/mobro/pr.go"
+stop
+ran 'go run.sh shellcheck ' "ファイルを消しても検査が動かない"
+out=$(CLAUDE_CODE_REMOTE=true FAIL_CHECK=shellcheck hook start 2>/dev/null) || fail "道具を入れられないと、セッションが始まらない"
+ran 'curl shellcheck ' "クラウドで道具を入れようとしない"
+grep -qF '入れられませんでした' <<<"$out" || fail "道具を入れられないことを伝えない"
+[ ! -e "$H/repo/.build/tools/shellcheck" ] || fail "中身の違う道具を入れた"
+jq -e '.permissions.deny | index("Read(./.env)")' "$ROOT/.claude/settings.json" >/dev/null || fail "開発中の Claude が .env を読める"
+for s in $(jq -r '.hooks[][].hooks[].command' "$ROOT/.claude/settings.json" | sed 's#.*/\(\.claude/\)#\1#'); do
+  [ -x "$ROOT/$s" ] || fail "フックを動かせない: $s"
+done
+echo "ok: 開発用のフック"

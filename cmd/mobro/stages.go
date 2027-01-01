@@ -119,7 +119,7 @@ func (j *job) implement() stage {
 	}
 	return stage{"implement", desc, func(out io.Writer) int {
 		return j.container("implement", j.claude, join(
-			j.planEnv(), resume,
+			j.planEnv(), resume, []string{"-e", noDevHooks},
 			j.mount("input", "/input:ro"), j.mount("tree", "/tree"), j.mount("claude", "/out"), j.volumes()), out, out)
 	}, false}
 }
