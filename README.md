@@ -6,7 +6,7 @@ GitHub の issue 1 件を Claude Code に実装させ、検査を通ったパッ
 ## 使い方
 
 ホストに要るのは [Nix](https://nixos.org/download/)（flakes を有効にする）と
-[direnv](https://direnv.net/)。Docker は入れなくてよい。docker、colima、Go は
+[direnv](https://direnv.net/)。Docker は入れなくてよい。docker、colima、Go、git は
 `flake.nix` が揃え、版は `flake.lock` で固定する
 （[ADR 0004](docs/adr/0004-docker-from-flake.md)）。動かすのは、いつもこの環境の中にする
 （[ADR 0009](docs/adr/0009-flake-as-the-only-host.md)）。Intel Mac では使えない。
@@ -175,3 +175,4 @@ PR を出すと、GitHub Actions が Linux の flake の環境で `go vet`、`go
 `Dockerfile` を変えた PR では、`bin/mobro build` も確かめる。鍵は渡さない。
 Claude Code で mobro を直すときは、`.claude/` のフックが、作業の終わりに同じ検査を回す。
 CI は macOS では回さないので、macOS だけで落ちる不具合は CI では見つからない。
+Mac で `tests/run.sh` を動かすと、環境の外でも動く所を、標準の bash 3.2 で試す。

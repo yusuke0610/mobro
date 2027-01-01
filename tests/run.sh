@@ -11,6 +11,9 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # flake の環境では、この名前が環境変数になっている。大きな出力を入れると Linux の上限を超え、
 # どのコマンドも起動できなくなるので、外しておく。
 unset out name
+# 環境の外でも動く所（go が無いときの案内と、開発用のフック）は、Mac では標準の bash 3.2 で試す（ADR 0009）。
+outer_bash=$(command -v bash)
+[ "$(uname)" != Darwin ] || outer_bash=/bin/bash
 
 # 代役: 引数と、-e で名指しされた環境変数だけを、工程ごとに控える。
 cat >"$T/bin/docker" <<'D'
@@ -274,6 +277,13 @@ rm "$T/app/runs/$fix2/pr.json"
 if mobro continue "$fix2" 直して >/dev/null 2>&1; then fail "PR の分からない実行を続けた"; fi
 echo "ok: PR の続きから直す"
 
+mkdir "$T/nogo"
+ln -s "$outer_bash" "$T/nogo/bash"
+ln -s "$(command -v dirname)" "$T/nogo/dirname"
+if out=$(PATH=$T/nogo "$T/app/bin/mobro" 2>&1); then fail "go が無いのに進んだ"; fi
+grep -qF 'go が見つかりません' <<<"$out" || fail "go が無いときに、環境への入り方を案内しない: $out"
+echo "ok: go が無いときの案内"
+
 # docker の代役は工程の中身を動かさないので、置き場所だけを差し替えた patch.sh を直接動かす。
 # 引数は、作業ツリーに加える変更。
 patch_stage() {
@@ -352,6 +362,7 @@ echo "ok: チャット"
 # 開発用のフック。検査の道具を代役にし、写しの上で動かす。
 H=$T/hooks
 mkdir -p "$H/bin" "$H/repo/tests"
+ln -s "$outer_bash" "$H/bin/bash"
 cp -R "$ROOT/bin" "$ROOT/cmd" "$ROOT/go.mod" "$ROOT/flake.lock" "$ROOT/stages" "$ROOT/prompts" "$ROOT/.claude" "$H/repo/"
 cat >"$H/stub" <<'D'
 #!/usr/bin/env bash

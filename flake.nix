@@ -26,6 +26,8 @@
             docker-client
             docker-buildx
             go_1_26
+            # Mac では、この環境の中だと Apple の git が動かないことがある（ADR 0009）。
+            gitMinimal
             # 検査に使う。
             jq
             shellcheck
