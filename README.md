@@ -38,6 +38,47 @@ VM の大きさは `MOBRO_VM_CPUS`（既定 4）と `MOBRO_VM_MEMORY`（既定 8
 が要る）。「etoki の issue を見せて」「605 をやって」のように頼むと、`run --dry-run` を
 動かして結果を説明する。PR を作る前には必ず確認を求める。`.env` の鍵は渡さない。
 
+## 全体の構成
+
+今は、すべてが自分の PC の中で動く。工程ごとに使い捨てのコンテナを起動し、要る鍵だけを渡す。
+docker は、flake の環境では mobro 専用の VM で動く。
+
+```mermaid
+flowchart TB
+  subgraph pc["自分の PC"]
+    term["ターミナル"]
+    chat["チャット<br>PC の Claude Code"]
+    env[".env<br>鍵の置き場"]
+    core["mobro 本体<br>Go の CLI"]
+    rec[("記録<br>runs/ と repos/")]
+    subgraph vm["docker"]
+      withclaude["Claude の鍵だけを渡す<br>鍵の確認<br>inspect、implement"]
+      withgithub["GitHub の鍵だけを渡す<br>権限の確認<br>fetch、publish"]
+      nokey["鍵を渡さない<br>setup、patch<br>verify"]
+    end
+  end
+
+  claude["Anthropic の API"]
+  github["GitHub"]
+  dist["道具と依存の配布元<br>Nix、npm など"]
+
+  term --> chat
+  term --> core
+  chat --> core
+  env --> core
+  core <-->|"入力と結果"| rec
+  core --> withclaude
+  core --> withgithub
+  core --> nokey
+  withclaude <--> claude
+  withgithub <--> github
+  nokey <--> dist
+```
+
+チャットの Claude Code は、`.env` の鍵ではなく、PC のログインで Anthropic の API を使う。
+コンテナは、`runs/` のうち、その工程に要る所だけを読み書きする。MCP は、チャットにも工程にもつないでいない。
+クラウドで動かすときの分け方の案は [ADR 0008](docs/adr/0008-cloud-boundaries.md) にある。まだ作っていない。
+
 ## 工程
 
 `preflight` → `fetch` →（初めての対象だけ `inspect`）→ `setup` → `implement` → `patch` → `verify` → `publish`
