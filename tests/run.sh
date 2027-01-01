@@ -395,3 +395,12 @@ for s in $(jq -r '.hooks[][].hooks[].command' "$ROOT/.claude/settings.json" | se
   [ -x "$ROOT/$s" ] || fail "フックを動かせない: $s"
 done
 echo "ok: 開発用のフック"
+
+# mobro を直すときの手順書は、mobro が開いた Claude では始まらないようにする（ADR 0010）。
+for s in "$ROOT"/.claude/skills/*/SKILL.md; do
+  name=$(basename "$(dirname "$s")")
+  grep -qx 'disable-model-invocation: true' "$s" || fail "手順書 $name を、Claude が自分で始められる"
+  jq -e --arg n "$name" '.skillOverrides[$n] == "off"' "$ROOT/prompts/chat-settings.json" >/dev/null \
+    || fail "手順書 $name を、チャットで始められる"
+done
+echo "ok: 開発用の手順書"
