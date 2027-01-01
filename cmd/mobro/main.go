@@ -20,6 +20,7 @@ const usage = `使い方:
       --dry-run  パッチの検査まで行い、push も PR 作成もしない
       --verbose  工程のログを省かずに画面にも出す
   bin/mobro issues [<owner>/]<repo> [<issue番号>]    open な issue の一覧か、1 件の本文を出す
+  bin/mobro check [<owner>/]<repo>    PR を作る権限があるかだけを確かめる。何も書き込まない
   bin/mobro inspect [<owner>/]<repo> ['<要望>'] [--verbose]
       準備と検査の方法を調べ直す。初めての対象では run が自動で調べるので、要らない
   bin/mobro continue <実行ID> '<直してほしいこと>' [--verbose]
@@ -132,6 +133,8 @@ func dispatch(args []string) error {
 		return a.publish(rest)
 	case "issues":
 		return a.issues(rest)
+	case "check":
+		return a.check(rest)
 	case "inspect":
 		return a.inspectRepo(rest)
 	case "-h", "--help", "help":
@@ -190,8 +193,43 @@ func (a *app) issues(args []string) error {
 		return err
 	}
 	j := &job{app: a, cfg: cfg, repo: repo, issue: issue, runID: fmt.Sprintf("issues-%d", os.Getpid())}
-	out := &plainWriter{w: os.Stdout}
-	if code := j.container("issues", ghToken(cfg.readToken), nil, out, os.Stderr); code != 0 {
+	return j.once("issues", ghToken(cfg.readToken))
+}
+
+// check は、書き込みトークンで PR を作れるかだけを確かめる。run --dry-run は書き込み
+// トークンを使わないので、権限の不足に気づくのが、実装を終えて PR にするときになる。
+func (a *app) check(args []string) error {
+	positional, err := parseArgs(args, 1, nil)
+	if err != nil {
+		return err
+	}
+	if len(positional) != 1 {
+		return errUsage
+	}
+	if err := need("docker"); err != nil {
+		return err
+	}
+	cfg, err := loadConfig(a.root)
+	if err != nil {
+		return err
+	}
+	repo, err := cfg.resolveRepo(positional[0])
+	if err != nil {
+		return err
+	}
+	if cfg.writeToken == "" {
+		return errors.New(".env に MOBRO_GITHUB_WRITE_TOKEN がありません。PR を作るには要ります。必要な権限は .env.example にあります")
+	}
+	if err := a.requireImage(os.Stderr); err != nil {
+		return err
+	}
+	j := &job{app: a, cfg: cfg, repo: repo, runID: fmt.Sprintf("check-%d", os.Getpid())}
+	return j.once("preflight-write", ghToken(cfg.writeToken))
+}
+
+// once は、runs/ に記録を残さずに 1 工程だけを動かし、出力を画面に出す。
+func (j *job) once(script string, s *secret) error {
+	if code := j.container(script, s, nil, &plainWriter{w: os.Stdout}, &plainWriter{w: os.Stderr}); code != 0 {
 		return exitError(code)
 	}
 	return nil

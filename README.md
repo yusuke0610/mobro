@@ -15,6 +15,7 @@ GitHub の issue 1 件を Claude Code に実装させ、検査を通ったパッ
 direnv allow           # 最初の 1 回だけ。direnv を使わないなら nix develop
 cp .env.example .env   # 値を入れる。コミットしない
 bin/mobro build
+bin/mobro check etoki               # PR を作る権限があるかだけを確かめる。何も書き込まない
 bin/mobro run etoki 123 --dry-run   # パッチの検査まで。push も PR 作成もしない
 bin/mobro run etoki 123             # PR まで作る
 bin/mobro continue <実行ID> 'ここを直して'   # 前の会話と変更を引き継いで直す
@@ -36,8 +37,9 @@ VM の大きさは `MOBRO_VM_CPUS`（既定 4）と `MOBRO_VM_MEMORY`（既定 8
 ## チャットで使う
 
 `mobro` とだけ打つと、Claude Code が mobro の案内役として開く（[Claude Code](https://claude.com/claude-code)
-が要る）。「etoki の issue を見せて」「605 をやって」のように頼むと、`run --dry-run` を
-動かして結果を説明する。PR を作る前には必ず確認を求める。`.env` の鍵は渡さない。
+が要る）。「etoki の issue を見せて」「605 をやって」のように頼むと、`check` で PR を作れるかを
+確かめてから、`run --dry-run` を動かして結果を説明する。権限が足りなければ、始める前に
+直し方を伝える。PR を作る前には必ず確認を求める。`.env` の鍵は渡さない。
 
 ## 全体の構成
 
@@ -86,7 +88,8 @@ flowchart TB
 `preflight` → `fetch` →（初めての対象だけ `inspect`）→ `setup` → `implement` → `patch` → `verify` → `publish`
 
 `preflight` は、Claude の鍵が使えるかと、push と PR 作成の権限があるかを先に
-確かめる。`--dry-run` は push と PR 作成の権限を見ず、`verify` で止まる。`publish` だけが失敗したときと、
+確かめる。`--dry-run` は push と PR 作成の権限を見ず、`verify` で止まる。権限だけを
+確かめるには `mobro check` を使う。`publish` だけが失敗したときと、
 `--dry-run` の結果を PR にするときは、`mobro publish` で続きから行える。
 issue が閉じていれば PR は作らない。
 
@@ -170,7 +173,8 @@ issue が 1 件で済むときは、2 と 3 の承認をまとめる。手順は
 
 `go test ./...` は `.env` の読み方と画面に出す文の作り方を確かめる。
 `tests/run.sh` は docker を代役に差し替え、秘密を渡す工程と制限の掛け方、
-パッチの受け渡しを確かめる。本物の Docker と Claude は使わない。
+パッチの受け渡しを確かめる。issue を読めないときの案内は、gh を代役にして工程を
+直接動かし、確かめる。本物の Docker、GitHub、Claude は使わない。
 
 PR を出すと、GitHub Actions が Linux の flake の環境で `go vet`、`go test`、`tests/run.sh`、shellcheck を動かす。
 `Dockerfile` を変えた PR では、`bin/mobro build` も確かめる。鍵は渡さない。
