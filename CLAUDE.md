@@ -23,3 +23,4 @@ flake.nix の devShell は colima と docker まで取り寄せて重いので�
 - 画面の文、コメント、文書は日本語で書く。使う人はコードを読まないので、画面の文は短く、普通の言葉にする。
 - 命令や工程を変えたら、README.md、prompts/chat.md、prompts/chat-settings.json も合わせる。
 - 振る舞いを変えたら tests/run.sh か cmd/mobro のテストを足す。方針を変えたら ADR を足す。
+- ADR は、触る所に関わるものだけをファイル名で選んで読む。全部は開かない。
