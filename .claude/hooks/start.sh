@@ -10,7 +10,7 @@ set -euo pipefail
 
 [ "${CLAUDE_CODE_REMOTE:-}" = true ] || exit 0
 
-# CI と同じ版にする。上げるときは、ハッシュ値も直す。
+# flake.lock の nixpkgs と同じ版にする。上げるときは、ハッシュ値も直す。
 version=0.11.0
 sha256=8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
 

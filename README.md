@@ -151,7 +151,7 @@ PR にした実行に使うと、PR のブランチの今の状態を取り直�
 `tests/run.sh` は docker を代役に差し替え、秘密を渡す工程と制限の掛け方、
 パッチの受け渡しを確かめる。本物の Docker と Claude は使わない。
 
-PR を出すと、GitHub Actions が Linux で `go vet`、`go test`、`tests/run.sh`、shellcheck を動かす。
+PR を出すと、GitHub Actions が Linux の flake の環境で `go vet`、`go test`、`tests/run.sh`、shellcheck を動かす。
 `Dockerfile` を変えた PR では、`bin/mobro build` も確かめる。鍵は渡さない。
 Claude Code で mobro を直すときは、`.claude/` のフックが、作業の終わりに同じ検査を回す。
 CI は macOS では回さないので、macOS だけで落ちる不具合は CI では見つからない。
