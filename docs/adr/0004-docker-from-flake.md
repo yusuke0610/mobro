@@ -14,7 +14,8 @@ Docker Desktop の有無や設定の違いも結果に出る。
   docker の既定の context は変えない。
 - VM は cd では起動せず、`bin/mobro` が必要なときに起動する。
 - `~/.docker` は使わない。
-- flake の環境の外では、使う人が用意した docker をそのまま使う。
+- flake の環境の外では、使う人が用意した docker をそのまま使う
+  （外で動かすことは、[ADR 0009](0009-flake-as-the-only-host.md) で前提から外した）。
 
 ## 結果
 
