@@ -153,7 +153,9 @@ mobro 自体に機能を足すときは、mobro のフォルダで Claude Code �
 | 2. 策定 | 前提、スコープ、影響、方式、完了条件 | 要る |
 | 3. 分割 | PR の単位と、それに合わせた issue | 要る。issue を作る前 |
 | 4. プラン | 変える場所、順番、試験 | 要る。実装の前 |
-| 5. 実装 | push と PR | マージは人がする |
+| 5. 実装 | コードと試験 | |
+| 6. レビュー | 別の Claude の指摘と、その直し | |
+| 7. PR | push と PR | 要る。人が読んでマージする |
 
 issue が 1 件で済むときは、2 と 3 の承認をまとめる。手順は
 [.claude/skills/feature/SKILL.md](.claude/skills/feature/SKILL.md) にある。mobro がほかの
