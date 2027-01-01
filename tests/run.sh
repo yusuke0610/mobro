@@ -10,7 +10,6 @@ cp -R "$ROOT/bin" "$ROOT/cmd" "$ROOT/go.mod" "$ROOT/flake.lock" "$ROOT/stages" "
 fail() { echo "FAIL: $*" >&2; exit 1; }
 # flake の環境では、この名前が環境変数になっている。大きな出力を入れると Linux の上限を超え、
 # どのコマンドも起動できなくなるので、外しておく。
-unset out name
 
 # 代役: 引数と、-e で名指しされた環境変数だけを、工程ごとに控える。
 cat >"$T/bin/docker" <<'D'
