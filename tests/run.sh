@@ -359,6 +359,51 @@ rm "$T/app/runs/$fix2/pr.json"
 if mobro continue "$fix2" 直して >/dev/null 2>&1; then fail "PR の分からない実行を続けた"; fi
 echo "ok: PR の続きから直す"
 
+# 取得のあとで止まった実行を、GitHub の鍵なしで検査まで進める。
+fetched() { # <止める工程>。作った実行の実行ID を出す
+  local out
+  rm -f "$saved"
+  if out=$(FAIL_STAGE=$1 mobro run thing 12 2>&1); then fail "$1 の失敗を見逃した"; fi
+  out=$(run_id "$out")
+  echo "$ISSUE_JSON" >"$T/app/runs/$out/input/issue.json"
+  echo "$out"
+}
+only_claude_key() {
+  [ "$(cat "$CALLS"/*.env | sort -u)" = ANTHROPIC_API_KEY=SECRET-claude ] || fail "work が Claude のほかの鍵を渡した"
+  for s in fetch publish preflight-write check-issue; do
+    [ ! -e "$CALLS/$s.args" ] || fail "work が $s を動かした"
+  done
+}
+refuses() { # <実行ID> <理由>
+  if out=$(mobro work "$1" 2>&1); then fail "進めてはいけない実行を進めた: $2"; fi
+  grep -qF "$2" <<<"$out" || fail "進めない理由が違う: $out"
+  [ -z "$(ls "$CALLS")" ] || fail "断ったのに、工程を動かした: $2"
+}
+id=$(fetched inspect)
+cp "$T/app/.env" "$T/env"
+sed -i.bak '/^MOBRO_GITHUB_/d' "$T/app/.env"
+mobro work "$id" >/dev/null || fail "GitHub の鍵が無いと進まない: $(cat "$T/stderr")"
+cp "$T/env" "$T/app/.env"
+only_claude_key
+[ -e "$CALLS/inspect.args" ] || fail "方法が決まっていないのに調べない"
+has verify 'VERIFY_CMD=npm test && npm run lint'
+mobro publish "$id" >/dev/null || fail "work で検査を通った実行を PR にできない"
+refuses "$id" もう準備を始めた
+id=$(fetched inspect)
+echo '{"tools":[],"setup":"","verify":"npm run own","notes":""}' >"$T/app/runs/$id/plan.json"
+echo '{"tools":[],"setup":"","verify":"npm run later","notes":""}' >"$saved"
+out=$(mobro work "$id")
+only_claude_key # .env に GitHub の鍵があっても渡さない
+[ ! -e "$CALLS/inspect.args" ] || fail "方法が決まっているのに調べた"
+has verify 'VERIFY_CMD=npm run own'
+grep -qF "mobro publish $id" <<<"$out" || fail "PR にする方法を案内しない"
+refuses "$(fetched setup)" もう準備を始めた
+refuses "$(fetched fetch)" 取得が終わっていない
+id=$(fetched inspect)
+echo "$parent" >"$T/app/runs/$id/parent"
+refuses "$id" 続きから直す実行
+echo "ok: 取得したところから進める"
+
 mkdir "$T/nogo"
 ln -s "$outer_bash" "$T/nogo/bash"
 ln -s "$(command -v dirname)" "$T/nogo/dirname"

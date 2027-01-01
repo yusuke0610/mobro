@@ -67,6 +67,9 @@ VM から GitHub の権限へ向かう線は無い。対象のコードが VM �
 | 手元 | preflight（書き込みの権限）、fetch、publish | GitHub の鍵。工程ごとの分け方は ADR 0002 のまま |
 | VM | preflight（Claude の鍵）、inspect、setup、implement、patch、verify | Claude の鍵。要る工程にだけ渡す |
 
+VM の工程は、`mobro work <実行ID>` で進める（#69）。手元で取得を終えた実行を検査まで進める命令で、
+GitHub の鍵を求めず、あっても使わない。ほかのものがまだ無いので、今は手元でだけ動く。
+
 ### 守り方
 
 - **VM にクラウドの権限を付けない。** サービスアカウントなしで作る。付けると、VM の中の

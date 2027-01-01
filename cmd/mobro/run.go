@@ -117,8 +117,7 @@ func (j *job) printStart() {
 // prepare は実行ID を決め、記録の置き場を作る。
 func (j *job) prepare(label string) error {
 	_, name, _ := strings.Cut(j.repo, "/")
-	key := strings.ReplaceAll(j.repo, "/", "-") + "-" + j.uid
-	j.nixVolume, j.homeVol = "mobro-nix-"+key, "mobro-home-"+key
+	j.setVolumes()
 
 	runs := filepath.Join(j.root, "runs")
 	if err := os.MkdirAll(runs, 0o777); err != nil {
@@ -139,6 +138,12 @@ func (j *job) prepare(label string) error {
 		return nil
 	}
 	return writeJSON(j.path("plan.json"), j.plan)
+}
+
+// setVolumes は、対象ごとに使い回すボリュームの名前を決める。
+func (j *job) setVolumes() {
+	key := strings.ReplaceAll(j.repo, "/", "-") + "-" + j.uid
+	j.nixVolume, j.homeVol = "mobro-nix-"+key, "mobro-home-"+key
 }
 
 // newRunDir は、prefix の後ろに suffix を付けた名前で置き場を作り、その名前を返す。
