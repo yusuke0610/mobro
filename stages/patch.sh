@@ -19,7 +19,8 @@ g diff --cached --binary --full-index --no-ext-diff --no-textconv HEAD >/patch/c
 g diff --cached --no-ext-diff --no-textconv --stat HEAD | tee /patch/change.stat
 
 # GitHub は CI の定義の push に、Contents とは別の権限を求める。権限の有無は
-# push するまで分からないので、止めずに知らせる。
-if g diff --cached --name-only HEAD | grep -q '^\.github/workflows/'; then
+# push するまで分からないので、止めずに知らせる。一覧を grep に渡すと、変更が多いとき、
+# 名前に日本語があるとき、ほかへ移したときに見逃すので、git に場所を絞って聞く。
+if ! g diff --cached --quiet HEAD -- .github/workflows/; then
   echo "警告: .github/workflows/ を変えています。PR にするには、書き込みトークンの Workflows も Read and write にしてください"
 fi
