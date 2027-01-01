@@ -275,6 +275,45 @@ rm "$T/app/runs/$fix2/pr.json"
 if mobro continue "$fix2" 直して >/dev/null 2>&1; then fail "PR の分からない実行を続けた"; fi
 echo "ok: PR の続きから直す"
 
+# docker の代役は工程の中身を動かさないので、置き場所だけを差し替えた patch.sh を直接動かす。
+# 引数は、作業ツリーに加える変更。
+patch_stage() {
+  local p=$T/patch-stage
+  rm -rf "$p"
+  mkdir -p "$p/tmp" "$p/patch" "$p/input/src/.github/workflows"
+  sed -E "s#/(tmp|tree|input|patch|plan\.json)#$p&#g" "$ROOT/stages/patch.sh" >"$p/patch.sh"
+  echo '{}' >"$p/plan.json"
+  (
+    export GIT_CONFIG_GLOBAL=/dev/null # 手元の git の設定に左右されないようにする
+    cd "$p/input/src"
+    printf 'on: push\njobs: {}\n' >.github/workflows/ci.yml
+    git init --quiet -b main
+    git add -A
+    git -c user.name=test -c user.email=test@localhost commit --quiet -m 元
+    git clone --quiet . "$p/tree"
+    cd "$p/tree"
+    echo 変更 >a.txt
+    eval "$1"
+    bash "$p/patch.sh"
+  )
+}
+warns() {
+  out=$(patch_stage "$2") || fail "$1: patch が失敗した"
+  grep -q '^警告: .*Workflows' <<<"$out" || fail "$1: CI の定義を変えた警告が出ない"
+}
+ci='echo "# 変更" >>.github/workflows/ci.yml'
+warns 変更 "$ci"
+# 一覧がパイプに収まらない量（64 KiB より多い）にする。
+name=$(printf '%0150d' 0)
+warns 変更が多い "$ci; seq 2000 | sed 's/^/$name/' | xargs touch"
+warns 日本語の名前 'echo "on: push" >.github/workflows/検査.yml'
+warns 移動 'mv .github/workflows/ci.yml ci.yml'
+warns 削除 'rm .github/workflows/ci.yml'
+out=$(patch_stage 'mkdir -p docs/.github/workflows; echo x >docs/.github/workflows/ci.yml; echo x >.github/CODEOWNERS') \
+  || fail "CI の定義を変えない patch が失敗した"
+! grep -q '^警告: ' <<<"$out" || fail "CI の定義を変えていないのに警告が出た"
+echo "ok: CI の定義を変えた警告"
+
 echo 'MOBRO_OWNER=github_pat_SECRET' >>"$T/app/.env"
 if out=$(mobro run thing 12 2>&1); then fail "MOBRO_OWNER の誤りを見逃した"; fi
 ! grep -q SECRET <<<"$out" || fail "MOBRO_OWNER の値が画面に出た"
