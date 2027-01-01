@@ -86,6 +86,11 @@ if [ "$stage" = implement ]; then
   printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"直す\u001b[2J"},{"type":"tool_use","name":"Edit","input":{"file_path":"/tree/a.go"}}]}}'
 fi
 sleep "${STAGE_SLEEP:-0}"
+# 案を試している間に、利用者が要望を付けて調べ直す。
+if [ "$stage" = try ] && [ -n "${PLAN_DURING_TRY:-}" ]; then
+  mkdir "$CALLS/during"
+  PLAN=$PLAN_DURING_TRY PLAN_DURING_TRY='' CALLS=$CALLS/during "$APP/bin/mobro" inspect thing 'lint を外して' >"$CALLS/during/out" 2>&1 || exit 8
+fi
 [ "${FAIL_STAGE:-}" != "$stage" ] || exit 7
 D
 cat >"$T/bin/colima" <<'D'
@@ -206,6 +211,13 @@ out=$(FAIL_STAGE=try mobro run thing 12 --dry-run)
 has verify VERIFY_CMD=
 grep -qF '検査: なし' <<<"$out" || fail "検査が無いことを伝えない"
 [ ! -e "$saved" ] || fail "決まらなかった方法を残した"
+# run が調べている間に利用者が決め直した方法を、run が黙って上書きしない。
+out=$(PLAN_DURING_TRY='{"tools":[],"setup":"","verify":"npm test","notes":""}' mobro run thing 12 --dry-run)
+jq -e '.verify == "npm test"' "$saved" >/dev/null || fail "利用者が決め直した方法を、run が上書きした"
+has verify 'VERIFY_CMD=npm test && npm run lint'
+grep -qF '別の方法が残された' <<<"$out" || fail "決めた方法を残さなかったことを伝えない"
+[ "$(ls -A "$(dirname "$saved")")" = thing.json ] || fail "書きかけのファイルが残った"
+rm "$saved"
 echo 'MOBRO_VERIFY_CMD=true' >>"$T/app/.env"
 if mobro run thing 12 --dry-run >/dev/null 2>&1; then fail "使わなくなった設定を黙って無視した"; fi
 sed -i.bak '/^MOBRO_VERIFY_CMD/d' "$T/app/.env"

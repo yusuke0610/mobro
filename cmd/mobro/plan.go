@@ -82,8 +82,9 @@ const maxAttempts = 3
 
 // inspect は、準備と検査の方法を Claude に決めさせ、変更前のコードで通ることを確かめてから残す。
 // 変更前から通らない検査を使うと、あとの失敗が変更のせいか分からないため。
-// どの案も通らないとき、keepGoing なら検査なしで進む。次の実行で調べ直せるよう、それは残さない。
-func (j *job) inspect(request string, keepGoing bool) stage {
+// auto は、run が初めての対象を調べるとき。どの案も通らなければ検査なしで進み、次の実行で調べ直せるよう、
+// それは残さない。調べている間にほかの実行が残した方法は、利用者の要望かもしれないので上書きしない。
+func (j *job) inspect(request string, auto bool) stage {
 	return stage{"inspect", "準備と検査の方法を調べて試す", func(out io.Writer) int {
 		fail := func(err error) int {
 			fmt.Fprintln(out, err)
@@ -124,7 +125,12 @@ func (j *job) inspect(request string, keepGoing bool) stage {
 					return fail(err)
 				}
 				if problem == "" {
-					if err := errors.Join(writeJSON(j.path("plan.json"), p), writeJSON(j.planPath(j.repo), p)); err != nil {
+					if err := writeJSON(j.path("plan.json"), p); err != nil {
+						return fail(err)
+					}
+					if _, err := os.Stat(j.planPath(j.repo)); auto && err == nil {
+						fmt.Println("    調べている間に別の方法が残されたので、次の実行からはそちらを使います")
+					} else if err := writeJSON(j.planPath(j.repo), p); err != nil {
 						return fail(err)
 					}
 					return 0
@@ -133,7 +139,7 @@ func (j *job) inspect(request string, keepGoing bool) stage {
 			fmt.Println("    使えなかったので、理由を伝えて考え直させます")
 			fmt.Fprintf(&history, "\n## %d 回目の案は使えませんでした\n\n%s\n%s\n", n, proposal, problem)
 		}
-		if !keepGoing {
+		if !auto {
 			fmt.Fprintf(out, "%d 回試しましたが、どの案も通りませんでした\n", maxAttempts)
 			return 1
 		}
