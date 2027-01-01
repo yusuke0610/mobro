@@ -10,9 +10,11 @@ import (
 )
 
 // 秘密の名前。子プロセスの環境には、渡すと決めた工程でしか入れない。
+// 後の 2 つは .env には書かないが、手元のシェルにあると、issue を読むチャットに渡ってしまう。
 var secretNames = []string{
 	"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY",
 	"MOBRO_GITHUB_READ_TOKEN", "MOBRO_GITHUB_WRITE_TOKEN",
+	"GH_TOKEN", "GITHUB_TOKEN",
 }
 
 var (

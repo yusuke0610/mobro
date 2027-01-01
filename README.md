@@ -77,6 +77,7 @@ flowchart TB
 ```
 
 チャットの Claude Code は、`.env` の鍵ではなく、PC のログインで Anthropic の API を使う。
+手元のシェルに `GH_TOKEN` や `GITHUB_TOKEN` があっても、チャットには渡さない。
 コンテナは、`runs/` のうち、その工程に要る所だけを読み書きする。MCP は、チャットにも工程にもつないでいない。
 クラウドで動かすときの分け方の案は [ADR 0008](docs/adr/0008-cloud-boundaries.md) にある。まだ作っていない。
 

@@ -15,14 +15,60 @@ unset out name
 outer_bash=$(command -v bash)
 [ "$(uname)" != Darwin ] || outer_bash=/bin/bash
 
+# 代役は、呼ばれるたびに、渡してはいけないものが無いかを調べて $LEAKS に書く。no_leaks で落とす。
+# 手元の本物の鍵を画面に出さないよう、書くのは種類と場所だけにし、値は書かない。
+cat >"$T/audit.sh" <<'D'
+# shellcheck shell=bash
+leak() { echo "$1" >>"$LEAKS"; }
+audit_args() { # <相手> <引数...>
+  local who=$1 a
+  shift
+  for a in "$@"; do
+    case $a in
+      *SECRET*) leak "$who の引数に鍵がある" ;;
+      *.env | *.env[:,]*) leak "$who の引数に .env がある" ;;
+    esac
+  done
+}
+audit_env() { ! env | grep -q SECRET- || leak "$1 の環境に鍵がある"; }
+# docker run に渡してよい引数と、見せてよい場所は、ここに挙げたものだけ（ADR 0002）。
+audit_run() { # <工程> run <引数...>
+  local stage=$1 from
+  shift 2
+  while :; do
+    case $1 in
+      --rm | --init) shift ;;
+      --name | --user | --cap-drop | --pids-limit | -e) shift 2 ;;
+      --network | --security-opt)
+        case $2 in none | no-new-privileges) ;; *) leak "$stage の制限を緩めている: $1 $2" ;; esac
+        shift 2 ;;
+      -v)
+        from=${2%%:*}
+        case $from in
+          *..*) leak "$stage に見せてはいけない場所: $from" ;;
+          "$APP/stages" | "$APP/prompts" | "$APP"/runs/*/?* | mobro-nix-* | mobro-home-*) ;;
+          *) leak "$stage に見せてはいけない場所: $from" ;;
+        esac
+        shift 2 ;;
+      -*) leak "$stage に決めていない引数がある: ${1%%=*}"; return ;;
+      *) return ;; # イメージの名前。この後は、コンテナの中の命令
+    esac
+  done
+}
+D
+
 # 代役: 引数と、-e で名指しされた環境変数だけを、工程ごとに控える。
 cat >"$T/bin/docker" <<'D'
 #!/usr/bin/env bash
+. "$AUDIT"
+[ "$1" = run ] || { audit_args "docker $1" "$@"; audit_env "docker $1"; }
 if [ "$1" = info ] && [ -n "${DOCKER_DOWN:-}" ]; then exit 1; fi
 [ "$1" = run ] || exit 0
 stage=$(basename "${!#}" .sh)
 for a in "$@"; do [ "$a" != TRY=1 ] || stage=try; done # inspect が案を試すとき
 printf '%s\n' "$@" >"$CALLS/$stage.args"
+audit_args "$stage" "$@"
+audit_run "$stage" "$@"
 # 手元の本物の鍵を拾って画面に出さないよう、試験用の値だけを控える。変数の名前、前置き、
 # 改行は問わないが、base64 などで形を変えた鍵は見つけられない。
 env | grep -E 'SECRET-(claude|read|write|host)' >"$CALLS/$stage.env" || true
@@ -44,6 +90,9 @@ sleep "${STAGE_SLEEP:-0}"
 D
 cat >"$T/bin/colima" <<'D'
 #!/usr/bin/env bash
+. "$AUDIT"
+audit_args colima "$@"
+audit_env colima
 printf '%s\n' "$@" >"$CALLS/colima.args"
 D
 chmod +x "$T/bin/docker" "$T/bin/colima"
@@ -59,13 +108,29 @@ D
 # .env の鍵と取り違えても気づけるよう、別の値にする。
 export ANTHROPIC_API_KEY=SECRET-host CLAUDE_CODE_OAUTH_TOKEN=SECRET-host
 export MOBRO_GITHUB_READ_TOKEN=SECRET-host MOBRO_GITHUB_WRITE_TOKEN=SECRET-host
+export GH_TOKEN=SECRET-host GITHUB_TOKEN=SECRET-host
 
 # フックの中や、クラウドの Claude Code から動かしても、結果が変わらないようにする。
 unset MOBRO_SESSION CLAUDE_CODE_REMOTE CLAUDE_ENV_FILE
 
+APP=$(cd "$T/app" && pwd -P)
+export APP AUDIT=$T/audit.sh LEAKS=$T/leaks
 export CALLS=$T/calls REWRITTEN=''
 export DEFAULT_PLAN='{"tools":["nodejs_22","uv"],"setup":"npm ci","verify":"npm test && npm run lint","notes":"画面の検査は外した"}'
-mobro() { rm -rf "$CALLS"; mkdir "$CALLS"; PATH="$T/bin:$PATH" "$T/app/bin/mobro" "$@"; }
+mobro() { # 画面に出たものは、最後に鍵を探せるよう $T/screen にも残す
+  local rc=0
+  rm -rf "$CALLS"
+  mkdir "$CALLS"
+  PATH="$T/bin:$PATH" "$T/app/bin/mobro" "$@" >"$T/stdout" 2>"$T/stderr" || rc=$?
+  cat "$T/stdout" "$T/stderr" >>"$T/screen"
+  cat "$T/stdout"
+  cat "$T/stderr" >&2
+  return "$rc"
+}
+no_leaks() {
+  [ ! -s "$LEAKS" ] || fail "渡してはいけないものを渡した: $(sort -u "$LEAKS")"
+  ! grep -rq SECRET "$T/screen" "$T"/same-*/out "$T/app/runs" "$T/app/repos" 2>/dev/null || fail "画面か記録に鍵が残った"
+}
 has() { grep -qxF -- "$2" "$CALLS/$1.args" || fail "$1 に $2 がない"; }
 secret() { [ "$(cat "$CALLS/$1.env")" = "$2" ] || fail "$1 に渡った秘密が違う: $(cat "$CALLS/$1.env")"; }
 run_id() { sed -n 's|^ログ: .*/runs/\(.*\)/logs$|\1|p' <<<"$1"; }
@@ -94,6 +159,7 @@ secret publish GH_TOKEN=SECRET-write
 has patch none
 has leftovers none
 ! grep -rqE 'dangerously|bypassPermissions' "$ROOT/bin" "$ROOT/cmd" "$ROOT/stages" || fail "権限確認を飛ばしている"
+no_leaks
 echo "ok: 秘密と制限"
 
 # issue は外から来た文なので、動かす命令を決める工程には見せない。
@@ -334,6 +400,8 @@ has issues REPO=someone/thing
 secret issues GH_TOKEN=SECRET-read
 cat >"$T/bin/claude" <<'D'
 #!/usr/bin/env bash
+. "$AUDIT"
+audit_args チャット "$@"
 printf '%s\n' "$@" >"$CALLS/chat.args"
 # docker の代役と同じ書き方で、試験用の値だけを控える。
 env | grep -E 'SECRET-(claude|read|write|host)' >"$CALLS/chat.env" || true
@@ -344,9 +412,9 @@ if mobro </dev/null >/dev/null 2>&1; then fail "端末でないのにチャッ�
 # 端末が要るので、script で疑似端末を作る。引数の形が macOS と Linux で違う。
 rm -rf "$CALLS"; mkdir "$CALLS"
 if [ "$(uname)" = Darwin ]; then
-  PATH="$T/bin:$PATH" script -q /dev/null "$T/app/bin/mobro" </dev/null >/dev/null
+  PATH="$T/bin:$PATH" script -q /dev/null "$T/app/bin/mobro" </dev/null >>"$T/screen"
 else
-  PATH="$T/bin:$PATH" script -qec "$T/app/bin/mobro" /dev/null </dev/null >/dev/null
+  PATH="$T/bin:$PATH" script -qec "$T/app/bin/mobro" /dev/null </dev/null >>"$T/screen"
 fi
 has chat manual
 has chat --strict-mcp-config
@@ -358,6 +426,10 @@ for c in publish inspect; do
     "$ROOT/prompts/chat-settings.json" >/dev/null || fail "確認なしで $c できる"
 done
 echo "ok: チャット"
+
+no_leaks
+[ "$(grep -v '^#' "$ROOT/.dockerignore")" = '*' ] || fail "イメージの材料に .env が入る"
+echo "ok: 最後まで鍵を渡さず、残さない"
 
 # 開発用のフック。検査の道具を代役にし、写しの上で動かす。
 H=$T/hooks
