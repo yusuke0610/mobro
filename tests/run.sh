@@ -59,6 +59,7 @@ export DEFAULT_PLAN='{"tools":["nodejs_22","uv"],"setup":"npm ci","verify":"npm 
 mobro() { rm -rf "$CALLS"; mkdir "$CALLS"; PATH="$T/bin:$PATH" "$T/app/bin/mobro" "$@"; }
 has() { grep -qxF -- "$2" "$CALLS/$1.args" || fail "$1 に $2 がない"; }
 secret() { [ "$(cat "$CALLS/$1.env")" = "$2" ] || fail "$1 に渡った秘密が違う: $(cat "$CALLS/$1.env")"; }
+run_id() { sed -n 's|^ログ: .*/runs/\(.*\)/logs$|\1|p' <<<"$1"; }
 
 saved=$T/app/repos/someone/thing.json
 out=$(mobro run thing 12)
@@ -101,31 +102,26 @@ has publish 'PLAN_NOTES=画面の検査は外した'
 grep -qxF '      検査: npm test && npm run lint' <<<"$out" || fail "決めた検査が画面に出ない"
 jq -e '.verify == "npm test && npm run lint" and .generated == ["node_modules/"]' "$saved" >/dev/null || fail "決めた方法が残らない"
 grep -q '/plan.json:/plan.json:ro$' "$CALLS/patch.args" || fail "命令が作るものが patch に伝わらない"
-sleep 1
 out=$(mobro run thing 12 --dry-run)
 [ ! -e "$CALLS/inspect.args" ] && [ ! -e "$CALLS/try.args" ] || fail "決まっているのに調べ直した"
 grep -qxF '検査: npm test && npm run lint' <<<"$out" || fail "使う検査が画面に出ない"
 before=$(cat "$saved")
-sleep 1
 if FAIL_STAGE=try mobro inspect thing 'lint を外して' >/dev/null 2>&1; then fail "通らない方法を決めた"; fi
 [ "$(cat "$saved")" = "$before" ] || fail "通らなかったのに、前の方法を消した"
-grep -qF 'lint を外して' "$T"/app/runs/*-thing-inspect/inspect/history.md || fail "要望が伝わらない"
-grep -qx RAW-try "$T"/app/runs/*-thing-inspect/inspect/history.md || fail "通らなかった理由が、次の案に伝わらない"
+grep -qF 'lint を外して' "$T"/app/runs/*-thing-inspect-*/inspect/history.md || fail "要望が伝わらない"
+grep -qx RAW-try "$T"/app/runs/*-thing-inspect-*/inspect/history.md || fail "通らなかった理由が、次の案に伝わらない"
 [ ! -e "$CALLS/setup.args" ] || fail "inspect が実装まで進んだ"
-sleep 1
 PLAN='{"tools":[],"setup":"","verify":"npm test","notes":""}' mobro inspect thing 'lint を外して' >/dev/null
 jq -e '.verify == "npm test"' "$saved" >/dev/null || fail "要望に合わせた方法が残らない"
-sleep 1
-REWRITTEN='"go.sum"' mobro inspect thing >/dev/null
-grep -qF 'go.sum' "$(find "$T/app/runs" -path '*-thing-inspect/inspect/history.md' | sort | tail -n 1)" || fail "書き換えたことが、次の案に伝わらない"
+out=$(REWRITTEN='"go.sum"' mobro inspect thing)
+id=$(run_id "$out")
+grep -qF 'go.sum' "$T/app/runs/$id/inspect/history.md" || fail "書き換えたことが、次の案に伝わらない"
 jq -e '.notes | test("go.sum")' "$saved" >/dev/null || fail "書き換えを避けられないことを残さない"
 for bad in '{"tools":["x ]; y"],"setup":"","verify":"a","notes":""}' '{"tools":[],"setup":"","verify":"a\nb","notes":""}'; do
-  sleep 1
   if PLAN=$bad mobro inspect thing >/dev/null 2>&1; then fail "使えない方法を受け取った: $bad"; fi
   [ ! -e "$CALLS/try.args" ] || fail "使えない方法を試した: $bad"
 done
 rm "$saved"
-sleep 1
 out=$(FAIL_STAGE=try mobro run thing 12 --dry-run)
 has verify VERIFY_CMD=
 grep -qF '検査: なし' <<<"$out" || fail "検査が無いことを伝えない"
@@ -135,17 +131,26 @@ if mobro run thing 12 --dry-run >/dev/null 2>&1; then fail "使わなくなっ�
 sed -i.bak '/^MOBRO_VERIFY_CMD/d' "$T/app/.env"
 echo "ok: 準備と検査の方法"
 
-sleep 1
 mobro run thing 12 --dry-run >/dev/null
 [ -e "$CALLS/verify.args" ] && [ ! -e "$CALLS/publish.args" ] || fail "dry-run が publish を呼んだ"
 [ -e "$CALLS/preflight-claude.args" ] || fail "dry-run が Claude の鍵を確かめない"
 [ ! -e "$CALLS/preflight-write.args" ] || fail "dry-run が書き込みトークンを使った"
 echo "ok: dry-run"
 
-sleep 1
 if FAIL_STAGE=setup mobro run thing 12 --dry-run >/dev/null 2>&1; then fail "失敗した工程を見逃した"; fi
 [ ! -e "$CALLS/implement.args" ] || fail "失敗のあとに進んだ"
 echo "ok: 失敗で止まる"
+
+# 同じ issue を同時に始めても、実行ID が重ならず、どれも最後まで進む。
+pids=()
+for i in 1 2 3 4; do
+  mkdir "$T/same-$i"
+  CALLS=$T/same-$i PATH="$T/bin:$PATH" "$T/app/bin/mobro" run thing 12 --dry-run >"$T/same-$i/out" 2>&1 &
+  pids+=($!)
+done
+for pid in "${pids[@]}"; do wait "$pid" || fail "同時に始めた実行が失敗した: $(cat "$T"/same-*/out)"; done
+[ "$(for i in 1 2 3 4; do run_id "$(cat "$T/same-$i/out")"; done | sort -u | wc -l)" -eq 4 ] || fail "同時に始めた実行の記録が分かれない"
+echo "ok: 同時に始める"
 
 MOBRO_COLIMA_PROFILE=x HOME=$(cd "$T" && pwd -P) mobro build >/dev/null
 [ ! -e "$CALLS/colima.args" ] || fail "docker に繋がるのに VM を起動した"
@@ -156,7 +161,6 @@ if DOCKER_DOWN=1 MOBRO_COLIMA_PROFILE='' mobro build >/dev/null 2>&1; then fail 
 [ ! -e "$CALLS/colima.args" ] || fail "flake の環境の外で VM を起動した"
 echo "ok: VM の起動"
 
-sleep 1
 out=$(mobro run thing 12 --dry-run)
 ! grep -q -e RAW- -e '"type"' -e $'\033' <<<"$out" || fail "生のログか制御文字が画面に出た"
 grep -qF 'Claude: 直す' <<<"$out" || fail "Claude の発言が画面に出ない"
@@ -165,24 +169,19 @@ grep -qxF '    警告: from-fetch' <<<"$out" || fail "警告が画面に出な�
 ! grep -q -e from-inspect -e from-setup -e from-verify <<<"$out" || fail "対象のコードの出力を警告として出した"
 grep -qF -- '- Bash go test' <<<"$out" || fail "断られた操作が画面に出ない"
 grep -qx RAW-setup "$T"/app/runs/*/logs/setup.log || fail "ログがファイルに残っていない"
-sleep 1
 out=$(mobro run thing 12 --dry-run --verbose)
 grep -qx RAW-setup <<<"$out" || fail "--verbose で生のログが出ない"
 for s in setup implement; do
-  sleep 1
   if out=$(FAIL_STAGE=$s mobro run thing 12 --dry-run 2>&1); then fail "$s の失敗を見逃した"; fi
   grep -qx "RAW-$s" <<<"$out" || fail "$s が失敗したのにログの最後が出ない"
 done
 echo "ok: 画面の出力"
 
-sleep 1
 for s in preflight-claude preflight-write; do
   if FAIL_STAGE=$s mobro run thing 12 >/dev/null 2>&1; then fail "$s の失敗を見逃した"; fi
   [ ! -e "$CALLS/fetch.args" ] || fail "$s が失敗したのに進んだ"
   [ -e "$CALLS/preflight-write.args" ] || fail "$s が失敗して残りを確かめなかった"
-  sleep 1
 done
-sleep 1
 if out=$(FAIL_STAGE=publish mobro run thing 12 2>&1); then fail "publish の失敗を見逃した"; fi
 id=$(sed -n 's/.*mobro publish \([^ ]*\) .*/\1/p' <<<"$out")
 [ -n "$id" ] || fail "publish のやり直し方が出ない"
@@ -195,29 +194,26 @@ has publish REPO=someone/thing
 has publish ISSUE=12
 secret publish GH_TOKEN=SECRET-write
 if mobro publish "$id" >/dev/null 2>&1; then fail "同じ実行を 2 回 PR にした"; fi
-sleep 1
 if out=$(FAIL_STAGE=verify mobro run thing 12 --dry-run 2>&1); then fail "verify の失敗を見逃した"; fi
-id=$(sed -n 's|^ログ: .*/runs/\(.*\)/logs$|\1|p' <<<"$out")
+id=$(run_id "$out")
 [ -n "$id" ] || fail "ログの場所が出ない"
 if mobro publish "$id" >/dev/null 2>&1; then fail "検査を通っていない実行を PR にした"; fi
 if mobro publish ../x >/dev/null 2>&1; then fail "実行ID でないものを受け取った"; fi
 echo "ok: 権限の確認と publish のやり直し"
 
-sleep 1
 ISSUE_JSON='{"number":12,"repository_url":"https://api.github.com/repos/someone/thing"}'
-mobro run thing 12 --dry-run >/dev/null
-parent=$(basename "$(find "$T/app/runs" -mindepth 1 -maxdepth 1 | sort | tail -n 1)")
+out=$(mobro run thing 12 --dry-run)
+parent=$(run_id "$out")
 echo "$ISSUE_JSON" >"$T/app/runs/$parent/input/issue.json"
 if mobro continue "$parent" 直して >/dev/null 2>&1; then fail "会話の無い実行を続けた"; fi
 sid=0123abcd-0000-4000-8000-0123456789ab
 echo '{"type":"result","session_id":"'$sid'"}' >>"$T/app/runs/$parent/claude/events.jsonl"
 echo '{}' >"$T/app/runs/$parent/claude/session.jsonl"
 if mobro continue "$parent" ' ' >/dev/null 2>&1; then fail "空の依頼で続けた"; fi
-sleep 1
 # shellcheck disable=SC2016
 request='ここを $(id) 直して' # 展開されずに届くことを見る
 out=$(mobro continue "$parent" "$request")
-child=$(sed -n 's|^ログ: .*/runs/\(.*\)/logs$|\1|p' <<<"$out")
+child=$(run_id "$out")
 [ -n "$child" ] && [ "$child" != "$parent" ] || fail "続きが新しい実行にならない"
 [ "$(cat "$T/app/runs/$child/request/request.md")" = "$request" ] || fail "依頼がそのまま残らない"
 [ "$(cat "$T/app/runs/$child/parent")" = "$parent" ] || fail "前の実行が分からない"
@@ -241,9 +237,7 @@ keep_session() { # 本物の Claude が残す記録の代わり
   echo '{"type":"result","session_id":"'$sid'"}' >>"$T/app/runs/$1/claude/events.jsonl"
   echo '{}' >"$T/app/runs/$1/claude/session.jsonl"
 }
-run_id() { sed -n 's|^ログ: .*/runs/\(.*\)/logs$|\1|p' <<<"$1"; }
 keep_session "$child"
-sleep 1
 fix=$(run_id "$(mobro continue "$child" 直して)")
 [ -n "$fix" ] || fail "PR にした実行を続けられない"
 for s in check-issue fetch implement; do
@@ -254,7 +248,6 @@ secret fetch GH_TOKEN=SECRET-read
 ! grep -q /parent/patch "$CALLS/setup.args" || fail "PR に入っている変更を、もう一度当てようとした"
 [ ! -e "$CALLS/publish.args" ] && [ ! -e "$CALLS/preflight-write.args" ] || fail "PR の続きが書き込みをした"
 keep_session "$fix"
-sleep 1
 fix2=$(run_id "$(mobro continue "$fix" 直して)")
 [ ! -e "$CALLS/fetch.args" ] || fail "PR に足す前の続きが、変更を捨てて取り直した"
 has setup "$(cd "$T/app" && pwd -P)/runs/$fix/patch:/parent/patch:ro"
@@ -266,7 +259,6 @@ has publish "PR_BRANCH=$branch"
 secret publish GH_TOKEN=SECRET-write
 if mobro publish "$fix2" >/dev/null 2>&1; then fail "同じ修正を 2 回足した"; fi
 keep_session "$fix2"
-sleep 1
 mobro continue "$fix2" 直して >/dev/null
 has fetch "PR_BRANCH=$branch"
 echo '{"number":34,"branch":"main"}' >"$T/app/runs/$fix2/pr.json"

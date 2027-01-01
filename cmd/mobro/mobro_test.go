@@ -94,3 +94,34 @@ func TestPlain(t *testing.T) {
 		t.Errorf("plain = %q", got)
 	}
 }
+
+func TestNewRunDir(t *testing.T) {
+	runs, prefix := t.TempDir(), "20270101-022830-thing-12"
+	suffixes := []string{"aaaaaaaa", "aaaaaaaa", "bbbbbbbb"}
+	next := func() string {
+		s := suffixes[0]
+		suffixes = suffixes[1:]
+		return s
+	}
+	for _, want := range []string{prefix + "-aaaaaaaa", prefix + "-bbbbbbbb"} {
+		if got, err := newRunDir(runs, prefix, next); err != nil || got != want {
+			t.Errorf("newRunDir = %q, %v; want %q", got, err, want)
+		}
+	}
+	// 名前の重なりでない失敗は、作り直さずに返す。
+	if _, err := newRunDir(filepath.Join(runs, "none"), prefix, randomSuffix); err == nil {
+		t.Error("置き場を作れないのに、失敗を返さない")
+	}
+}
+
+func TestRandomSuffix(t *testing.T) {
+	a, b := randomSuffix(), randomSuffix()
+	if len(a) != 8 || a == b {
+		t.Errorf("randomSuffix = %q, %q", a, b)
+	}
+	for _, id := range []string{"20270101-022830-thing-12", "20270101-022830-thing-12-" + a} { // 前の形の記録も使える
+		if !runIDPattern.MatchString(id) {
+			t.Errorf("実行ID として受け取れない: %s", id)
+		}
+	}
+}

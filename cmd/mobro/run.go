@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -110,17 +112,19 @@ func (j *job) printStart() {
 // prepare は実行ID を決め、記録の置き場を作る。
 func (j *job) prepare(label string) error {
 	_, name, _ := strings.Cut(j.repo, "/")
-	j.runID = time.Now().Format("20060102-150405") + "-" + unsafeInRunID.ReplaceAllString(name, "-") + "-" + label
-	j.dir = filepath.Join(j.root, "runs", j.runID)
 	key := strings.ReplaceAll(j.repo, "/", "-") + "-" + j.uid
 	j.nixVolume, j.homeVol = "mobro-nix-"+key, "mobro-home-"+key
 
-	if err := os.MkdirAll(filepath.Join(j.root, "runs"), 0o777); err != nil {
+	runs := filepath.Join(j.root, "runs")
+	if err := os.MkdirAll(runs, 0o777); err != nil {
 		return err
 	}
-	if err := os.Mkdir(j.dir, 0o777); err != nil {
+	prefix := time.Now().Format("20060102-150405") + "-" + unsafeInRunID.ReplaceAllString(name, "-") + "-" + label
+	var err error
+	if j.runID, err = newRunDir(runs, prefix, randomSuffix); err != nil {
 		return err
 	}
+	j.dir = filepath.Join(runs, j.runID)
 	for _, dir := range []string{"input", "inspect", "tree", "claude", "patch", "check", "logs"} {
 		if err := j.mkdir(dir); err != nil {
 			return err
@@ -130,6 +134,25 @@ func (j *job) prepare(label string) error {
 		return nil
 	}
 	return writeJSON(j.path("plan.json"), j.plan)
+}
+
+// newRunDir は、prefix の後ろに suffix を付けた名前で置き場を作り、その名前を返す。
+// 同じ名前がもうあれば、前の記録に混ぜず、suffix を変えて作り直す。
+func newRunDir(runs, prefix string, suffix func() string) (string, error) {
+	for {
+		id := prefix + "-" + suffix()
+		if err := os.Mkdir(filepath.Join(runs, id), 0o777); !errors.Is(err, os.ErrExist) {
+			return id, err
+		}
+	}
+}
+
+// randomSuffix はランダムな 8 文字を返す。実行ID はコンテナとブランチの名前にもなるので、
+// 同じ issue を同時に始めても、別の機械で始めても重ならないようにする。
+func randomSuffix() string {
+	b := make([]byte, 4)
+	rand.Read(b) // 失敗は返らない。乱数を得られなければ、Go がその場で止める
+	return hex.EncodeToString(b)
 }
 
 // mkdir は、コンテナの中の利用者が書ける置き場を作る。
