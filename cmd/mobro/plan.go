@@ -242,16 +242,24 @@ func (a *app) inspectRepo(args []string) error {
 }
 
 // writeJSON は、人が読んで直せる形で残す。
+// 書き終えた一時ファイルで置き換えるので、同時に読む実行には途中が見えず、同時に書いても混ざらない。
 func writeJSON(path string, v any) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
+	dir, name := filepath.Split(path)
+	if err := os.MkdirAll(dir, 0o777); err != nil {
 		return err
 	}
-	f, err := os.Create(path)
+	// os.CreateTemp は持ち主しか読めないファイルを作り、コンテナの中の利用者が読めなくなるので使わない。
+	tmp := filepath.Join(dir, "."+name+"."+randomSuffix()+".tmp")
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 	if err != nil {
 		return err
 	}
+	defer os.Remove(tmp) // 置き換えたあとは、もう無い
 	enc := json.NewEncoder(f)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
-	return errors.Join(enc.Encode(v), f.Close())
+	if err := errors.Join(enc.Encode(v), f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
