@@ -8,8 +8,7 @@ import (
 // work は、取得を終えた実行を検査まで進める。クラウドの VM の中で mobro が呼ぶためのもので、
 // GitHub の鍵を求めず、あっても使わない（ADR 0008）。
 func (a *app) work(args []string) error {
-	verbose := false
-	positional, err := parseArgs(args, 1, map[string]*bool{"--verbose": &verbose})
+	positional, err := parseArgs(args, 1, nil)
 	if err != nil {
 		return err
 	}
@@ -20,7 +19,7 @@ func (a *app) work(args []string) error {
 	if err != nil {
 		return err
 	}
-	j.verbose, j.dryRun = verbose, true
+	j.dryRun = true
 	if err := j.readyToWork(); err != nil {
 		return err
 	}
@@ -74,10 +73,13 @@ func (j *job) readyToWork() error {
 	if !j.succeeded("fetch") {
 		return fmt.Errorf("コードと issue の取得が終わっていない実行です: %s", j.runID)
 	}
-	// 作業ツリーが残っていると、前の途中の変更が混ざる。途中で落ちた工程は timings.tsv に
+	// 取得の次の工程は inspect か setup。途中まで動いた跡が残っていると、前の変更が混ざったり、
+	// 試している途中の方法を、決まったものとして使ったりする。途中で落ちた工程は timings.tsv に
 	// 残らないので、ログの有無で見る。
-	if _, err := os.Stat(j.path("logs", "setup.log")); err == nil {
-		return fmt.Errorf("もう準備を始めた実行です。run からやり直してください: %s", j.runID)
+	for _, next := range []string{"inspect", "setup"} {
+		if _, err := os.Stat(j.path("logs", next+".log")); err == nil {
+			return fmt.Errorf("取得のあとの工程を、もう始めた実行です: %s", j.runID)
+		}
 	}
 	return nil
 }
