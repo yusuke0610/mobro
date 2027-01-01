@@ -152,4 +152,5 @@ PR にした実行に使うと、PR のブランチの今の状態を取り直�
 
 PR を出すと、GitHub Actions が Linux で `go vet`、`go test`、`tests/run.sh`、shellcheck を動かす。
 `Dockerfile` を変えた PR では、`bin/mobro build` も確かめる。鍵は渡さない。
-macOS では回さないので、macOS の bash 3.2 だけで落ちる不具合は CI では見つからない。
+Claude Code で mobro を直すときは、`.claude/` のフックが、作業の終わりに同じ検査を回す。
+CI は macOS では回さないので、macOS の bash 3.2 だけで落ちる不具合は CI では見つからない。
