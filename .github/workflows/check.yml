@@ -10,29 +10,44 @@ permissions:
 
 jobs:
   linux:
-    # shellcheck の版が flake.lock のものと揃うので、latest にせず固定する。
+    # apt の Nix の版が変わらないよう、latest にせず固定する。検査の道具の版は flake.lock で決まる。
     runs-on: ubuntu-26.04
     timeout-minutes: 15
+    defaults:
+      run:
+        # 使う人と同じ flake の環境の中で動かす（ADR 0009）。
+        shell: nix develop -c bash -euo pipefail {0}
+    env:
+      # Dockerfile と同じく、デーモンも build user も使わない。
+      NIX_CONFIG: |
+        experimental-features = nix-command flakes
+        sandbox = false
+        build-users-group =
+        store = local
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false # 外の依存が無い
-      - name: 道具の版
+      - name: Nix を入れる
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nix-bin
+          sudo install -d -o "$USER" /nix
+      # 初めて入るときに道具を取り寄せる。ここで落ちたら、検査は動かさない。
+      - name: 環境に入る
+        id: env
         run: go version && jq --version && shellcheck --version && bash --version
       # 1 つ落ちても残りを動かし、結果を全部見せる。
       - name: go vet
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.env.outcome == 'success' }}
         run: go vet ./...
       - name: go test
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.env.outcome == 'success' }}
         run: go test ./...
       - name: tests/run.sh
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.env.outcome == 'success' }}
         run: tests/run.sh
       - name: shellcheck
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.env.outcome == 'success' }}
         run: shellcheck bin/mobro stages/*.sh tests/run.sh .claude/hooks/*.sh

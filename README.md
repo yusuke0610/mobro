@@ -8,7 +8,8 @@ GitHub の issue 1 件を Claude Code に実装させ、検査を通ったパッ
 ホストに要るのは [Nix](https://nixos.org/download/)（flakes を有効にする）と
 [direnv](https://direnv.net/)。Docker は入れなくてよい。docker、colima、Go は
 `flake.nix` が揃え、版は `flake.lock` で固定する
-（[ADR 0004](docs/adr/0004-docker-from-flake.md)）。
+（[ADR 0004](docs/adr/0004-docker-from-flake.md)）。動かすのは、いつもこの環境の中にする
+（[ADR 0009](docs/adr/0009-flake-as-the-only-host.md)）。Intel Mac では使えない。
 
 ```sh
 direnv allow           # 最初の 1 回だけ。direnv を使わないなら nix develop
@@ -150,7 +151,7 @@ PR にした実行に使うと、PR のブランチの今の状態を取り直�
 `tests/run.sh` は docker を代役に差し替え、秘密を渡す工程と制限の掛け方、
 パッチの受け渡しを確かめる。本物の Docker と Claude は使わない。
 
-PR を出すと、GitHub Actions が Linux で `go vet`、`go test`、`tests/run.sh`、shellcheck を動かす。
+PR を出すと、GitHub Actions が Linux の flake の環境で `go vet`、`go test`、`tests/run.sh`、shellcheck を動かす。
 `Dockerfile` を変えた PR では、`bin/mobro build` も確かめる。鍵は渡さない。
 Claude Code で mobro を直すときは、`.claude/` のフックが、作業の終わりに同じ検査を回す。
-CI は macOS では回さないので、macOS の bash 3.2 だけで落ちる不具合は CI では見つからない。
+CI は macOS では回さないので、macOS だけで落ちる不具合は CI では見つからない。
