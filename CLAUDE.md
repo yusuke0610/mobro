@@ -2,6 +2,9 @@
 
 GitHub の issue 1 件を PR にする道具。使い方と工程は README.md、決めたことと理由は docs/adr/ にある。
 
+mobro 自体の開発の指示は、このファイルと `.claude/` に置く。`prompts/` と `stages/` は、mobro がほかのプロジェクトで使う指示なので、混ぜない（ADR 0010）。
+機能を足す手順は `.claude/skills/feature/SKILL.md` にあり、利用者が `/feature` と打ったときに使う。
+
 ## 検査
 
 ```sh

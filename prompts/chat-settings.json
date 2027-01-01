@@ -3,5 +3,6 @@
     "allow": ["Bash(bin/mobro issues *)", "Bash(bin/mobro run * --dry-run)", "Bash(bin/mobro continue *)"],
     "ask": ["Bash(bin/mobro publish *)", "Bash(bin/mobro inspect *)"],
     "deny": ["Read(./.env)"]
-  }
+  },
+  "skillOverrides": { "feature": "off" }
 }

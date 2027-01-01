@@ -143,6 +143,26 @@ PR にした実行に使うと、PR のブランチの今の状態を取り直�
 画面や入り口などを足すときは、本体に入れず、コマンドを呼ぶか、この記録を読む外付けとして
 作る。線の引き方は [ADR 0007](docs/adr/0007-core-and-add-ons.md) にある。
 
+## mobro を開発する
+
+mobro 自体に機能を足すときは、mobro のフォルダで Claude Code を開き（`mobro` のチャットではなく
+`claude`）、`/feature <やりたいこと>` と打つ。issue の番号を渡すと、続きから始める。
+
+| 段 | 出てくるもの | 人の承認 |
+| --- | --- | --- |
+| 1. やりたいこと | 目的のまとめ | |
+| 2. 策定 | 前提、スコープ、影響、方式、完了条件 | 要る |
+| 3. 分割 | PR の単位と、それに合わせた issue | 要る。issue を作る前 |
+| 4. プラン | 変える場所、順番、試験 | 要る。実装の前 |
+| 5. 実装 | コードと試験 | |
+| 6. レビュー | 別の Claude の指摘と、その直し | |
+| 7. PR | push と PR | 要る。人が読んでマージする |
+
+issue が 1 件で済むときは、2 と 3 の承認をまとめる。手順は
+[.claude/skills/feature/SKILL.md](.claude/skills/feature/SKILL.md) にある。mobro がほかの
+プロジェクトで使う指示（`prompts/` と `stages/`）とは分けてある
+（[ADR 0010](docs/adr/0010-development-playbook.md)）。
+
 ## テスト
 
 本体は Go で、`cmd/mobro` にある。`bin/mobro` は、それをビルドして実行する。
