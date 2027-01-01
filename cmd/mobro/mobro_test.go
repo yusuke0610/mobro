@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -86,6 +87,60 @@ func TestReadPlan(t *testing.T) {
 		if _, err := readPlan(path); (err == nil) != ok {
 			t.Errorf("readPlan(%s) = %v", text, err)
 		}
+	}
+}
+
+func TestWriteJSON(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "someone")
+	path := filepath.Join(dir, "thing.json")
+	if err := writeJSON(path, &plan{Verify: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 置き換える前に開いた実行には、元の中身が最後まで見える。
+	reader, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if err := writeJSON(path, &plan{Verify: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := io.ReadAll(reader); err != nil || string(got) != string(old) {
+		t.Errorf("開いていたファイルが変わった: %q, %v", got, err)
+	}
+
+	// 書けなかったときは、前のものを残す。
+	if err := writeJSON(path, func() {}); err == nil {
+		t.Error("JSON にできないのに、失敗を返さない")
+	}
+	if p, err := readPlan(path); err != nil || p == nil || p.Verify != "new" {
+		t.Errorf("書けなかったあと = %v, %v", p, err)
+	}
+
+	// コンテナの中の利用者も読めるよう、ふつうに作ったファイルと同じ権限にする。
+	plain := filepath.Join(t.TempDir(), "plain")
+	if err := os.WriteFile(plain, nil, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.Stat(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Mode() != want.Mode() {
+		t.Errorf("権限 = %v, want %v", got.Mode(), want.Mode())
+	}
+
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Errorf("一時ファイルが残った: %v, %v", entries, err)
 	}
 }
 
