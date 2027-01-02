@@ -129,6 +129,8 @@ func dispatch(args []string) error {
 		return a.run(rest)
 	case "continue":
 		return a.continueRun(rest)
+	case "work": // VM の中で mobro が呼ぶので、使い方には出さない
+		return a.work(rest)
 	case "publish":
 		return a.publish(rest)
 	case "issues":

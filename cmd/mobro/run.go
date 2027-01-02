@@ -63,11 +63,7 @@ func (a *app) run(args []string) error {
 
 	fmt.Printf("%s の issue #%s を実装します\n", j.repo, j.issue)
 	j.printStart()
-	stages := []stage{j.preflight(), j.fetch()}
-	if j.plan == nil {
-		stages = append(stages, j.inspect("", true))
-	}
-	stages = append(stages, j.setup(), j.implement(), j.patch(), j.verify())
+	stages := append([]stage{j.preflight(), j.fetch()}, j.toVerify()...)
 	if !j.dryRun {
 		stages = append(stages, j.publishStage())
 	}
@@ -80,6 +76,15 @@ func (a *app) run(args []string) error {
 		return nil
 	}
 	return j.finishPR()
+}
+
+// toVerify は、取得のあとから検査までの工程を返す。GitHub の鍵は使わない。
+func (j *job) toVerify() []stage {
+	var stages []stage
+	if j.plan == nil {
+		stages = append(stages, j.inspect("", true))
+	}
+	return append(stages, j.setup(), j.implement(), j.patch(), j.verify())
 }
 
 // finishPR は、できた PR を残し、直したくなったときの次の手を出す。
@@ -112,8 +117,7 @@ func (j *job) printStart() {
 // prepare は実行ID を決め、記録の置き場を作る。
 func (j *job) prepare(label string) error {
 	_, name, _ := strings.Cut(j.repo, "/")
-	key := strings.ReplaceAll(j.repo, "/", "-") + "-" + j.uid
-	j.nixVolume, j.homeVol = "mobro-nix-"+key, "mobro-home-"+key
+	j.setVolumes()
 
 	runs := filepath.Join(j.root, "runs")
 	if err := os.MkdirAll(runs, 0o777); err != nil {
@@ -134,6 +138,12 @@ func (j *job) prepare(label string) error {
 		return nil
 	}
 	return writeJSON(j.path("plan.json"), j.plan)
+}
+
+// setVolumes は、対象ごとに使い回すボリュームの名前を決める。
+func (j *job) setVolumes() {
+	key := strings.ReplaceAll(j.repo, "/", "-") + "-" + j.uid
+	j.nixVolume, j.homeVol = "mobro-nix-"+key, "mobro-home-"+key
 }
 
 // newRunDir は、prefix の後ろに suffix を付けた名前で置き場を作り、その名前を返す。

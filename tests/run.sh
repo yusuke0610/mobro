@@ -359,6 +359,66 @@ rm "$T/app/runs/$fix2/pr.json"
 if mobro continue "$fix2" 直して >/dev/null 2>&1; then fail "PR の分からない実行を続けた"; fi
 echo "ok: PR の続きから直す"
 
+# 取得を終えた実行を、GitHub の鍵なしで検査まで進める。
+fetched() { # 取得だけを終えた実行を作り、その実行ID を出す
+  local out
+  rm -f "$saved"
+  if out=$(FAIL_STAGE=fetch mobro run thing 12 2>&1); then fail "fetch の失敗を見逃した"; fi
+  out=$(run_id "$out")
+  printf 'fetch\t0\t1\n' >>"$T/app/runs/$out/timings.tsv"
+  echo "$ISSUE_JSON" >"$T/app/runs/$out/input/issue.json"
+  echo "$out"
+}
+only_claude_key() {
+  [ "$(cat "$CALLS"/*.env | sort -u)" = ANTHROPIC_API_KEY=SECRET-claude ] || fail "work が Claude のほかの鍵を渡した"
+  for s in fetch publish preflight-write check-issue; do
+    [ ! -e "$CALLS/$s.args" ] || fail "work が $s を動かした"
+  done
+}
+refuses() { # <実行ID> <理由>
+  if out=$(mobro work "$1" 2>&1); then fail "進めてはいけない実行を進めた: $2"; fi
+  grep -qF "$2" <<<"$out" || fail "進めない理由が違う: $out"
+  [ -z "$(ls "$CALLS")" ] || fail "断ったのに、工程を動かした: $2"
+}
+plan_with() { echo '{"tools":[],"setup":"","verify":"'"$1"'","notes":""}'; }
+id=$(fetched)
+cp "$T/app/.env" "$T/env"
+sed -i.bak '/^MOBRO_GITHUB_/d' "$T/app/.env"
+mobro work "$id" >/dev/null || fail "GitHub の鍵が無いと進まない: $(cat "$T/stderr")"
+cp "$T/env" "$T/app/.env"
+only_claude_key
+[ -e "$CALLS/inspect.args" ] || fail "方法が決まっていないのに調べない"
+has verify 'VERIFY_CMD=npm test && npm run lint'
+mobro publish "$id" >/dev/null || fail "work で検査を通った実行を PR にできない"
+# 方法は、実行に残したもの、対象ごとに残したものの順に使う。
+id=$(fetched)
+plan_with 'npm run own' >"$T/app/runs/$id/plan.json"
+plan_with 'npm run later' >"$saved"
+out=$(mobro work "$id")
+only_claude_key # .env に GitHub の鍵があっても渡さない
+[ ! -e "$CALLS/inspect.args" ] || fail "方法が決まっているのに調べた"
+has verify 'VERIFY_CMD=npm run own'
+grep -qF "mobro publish $id" <<<"$out" || fail "PR にする方法を案内しない"
+id=$(fetched)
+plan_with 'npm run saved' >"$saved"
+mobro work "$id" >/dev/null
+[ ! -e "$CALLS/inspect.args" ] || fail "対象の方法が決まっているのに調べた"
+has verify 'VERIFY_CMD=npm run saved'
+jq -e '.verify == "npm run saved"' "$T/app/runs/$id/plan.json" >/dev/null || fail "使った方法が実行に残らない"
+# 途中で落ちた工程は、ログだけが残る。
+for s in inspect setup; do
+  id=$(fetched)
+  : >"$T/app/runs/$id/logs/$s.log"
+  refuses "$id" もう始めた実行
+done
+id=$(fetched)
+printf 'fetch\t7\t1\n' >"$T/app/runs/$id/timings.tsv"
+refuses "$id" 取得が終わっていない
+id=$(fetched)
+echo "$parent" >"$T/app/runs/$id/parent"
+refuses "$id" 続きから直す実行
+echo "ok: 取得したところから進める"
+
 mkdir "$T/nogo"
 ln -s "$outer_bash" "$T/nogo/bash"
 ln -s "$(command -v dirname)" "$T/nogo/dirname"

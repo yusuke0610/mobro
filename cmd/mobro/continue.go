@@ -87,11 +87,7 @@ func (a *app) continueRun(args []string) error {
 	if j.fromPR {
 		stages = append(stages, j.fetch())
 	}
-	if j.plan == nil {
-		stages = append(stages, j.inspect("", true))
-	}
-	stages = append(stages, j.setup(), j.implement(), j.patch(), j.verify())
-	if err := j.runStages(stages); err != nil {
+	if err := j.runStages(append(stages, j.toVerify()...)); err != nil {
 		return err
 	}
 	j.report()
